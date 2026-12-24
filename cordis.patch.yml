@@ -1,0 +1,13 @@
+# Bundle patch layer for dsh-agy-pilot
+# Loads the host half (tools, slash commands, system prompt guardrails, authenticated state routes).
+# The browser composer toggle button is loaded automatically via package.json `dsh.client`.
+- insert:
+    - id: dsh-agy-pilot
+      name: "dsh-agy-pilot"
+      config:
+        planModel: gemini-4-neon-xhigh
+        auditModel: gemini-4-neon-xhigh
+        auditSessionMode: fresh
+        defaultConfirmBeforeExecute: true
+        maxReviewRounds: 2
+        timeoutMs: 900000
