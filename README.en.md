@@ -62,10 +62,11 @@ User triggers a task in DSH (Composer toggle button, /grill-run, or /team-run)
 
 ## Key Features
 
-### 1. Composer Toggle Button & Antigravity-Style Hover Popover
-Mounted in DSH Web's `conversation.input.right` slot as a compact `22px` rounded-rectangle text button (**`AGY 领航`** / **`AGY 领航⚡`**):
-- **Quick Mode Cycling**: left-click cycles `Off → Confirm Plan (Blue) → Auto⚡ (Amber) → Off`; right-click toggles `Confirm ↔ Auto`.
-- **Rich Hover Popover** (portalled cleanly to `document.body`):
+### 1. Composer Toggle Button, Live Progress Dock & Antigravity-Style Hover Popover
+Mounted in DSH Web's `conversation.input.right` and `conversation.composer.dock` slots:
+- **Self-Explanatory Mode Labels**: displays **`AGY 领航 · 关`** / **`AGY 领航 · 确认`** / **`AGY 领航 · 全自动⚡`** directly on the button (and switches to live timers like **`AGY 规划中 00:42`** while AGY is running). Left-click cycles all 3 modes; right-click toggles `Confirm ↔ Auto`.
+- **Transparent Live Progress Dock**: stays hidden at 0px when idle; automatically appears right above the composer whenever AGY is grilling, planning, or auditing — showing live elapsed time, model name, current read-only tool call/file, and an expandable timestamped activity timeline.
+- **Viewport-Safe Hover Popover** (sticky header, never clipped on welcome or chat pages):
   - **Live AGY Model Cards**: dynamically populated from `agy models` (Gemini Neon / Carbon / Helium / Hydrogen, Orchestrator, Claude Opus / Sonnet);
   - **Reasoning Effort Segmented Pills**: shows the exact effort tiers supported by the selected model (`Low | Medium | High | XHigh`), with **`Same Model`** or independent **`Plan` / `Audit`** model assignment — persisted instantly with **zero DSH restart**;
   - **Intent Preprocessing Selector**: switch between **`Grill`** (default), **`Boost`**, and **`Direct`**, plus toggle the grill engine between **`AGY`** (best quality, seamless `--resume`) and **`DSH`** (saves AGY quota);

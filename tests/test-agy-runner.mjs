@@ -74,7 +74,7 @@ test('runAgyPlan streams progress, strips SSH env, and parses structured_output'
 
     assert.equal(res.conversationId, 'conv-plan-1');
     assert.equal(res.structuredOutput.execution_mode, 'swarm_parallel');
-    assert.ok(progress.some((p) => p.includes('list_dir')));
+    assert.ok(progress.some((p) => p.includes('扫描目录') && p.includes('/repo')));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

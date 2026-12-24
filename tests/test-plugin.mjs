@@ -388,15 +388,15 @@ test('client.js registers exact dsh-agy-pilot id and conversation.input.right sl
   assert.equal(plugin.name, 'dsh-agy-pilot');
   assert.deepEqual([...plugin.inject], ['slots', 'locale']);
 
-  let mountedSlot = null;
+  const mountedSlots = [];
   plugin.apply({
     effect(fn) { fn(); },
     locale: { register() { return () => {}; } },
     slots: {
       inject(name, cb) { cb(); },
-      register(meta, Comp) { mountedSlot = { meta, Comp }; return () => {}; },
+      register(meta, Comp) { mountedSlots.push({ meta, Comp }); return () => {}; },
     },
   });
-  assert.equal(mountedSlot.meta.name, 'conversation.input.right');
-  assert.equal(mountedSlot.meta.id, 'agy-pilot');
+  assert.ok(mountedSlots.some((s) => s.meta.name === 'conversation.input.right' && s.meta.id === 'agy-pilot'));
+  assert.ok(mountedSlots.some((s) => s.meta.name === 'conversation.composer.dock' && s.meta.id === 'agy-pilot-dock'));
 });

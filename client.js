@@ -1,15 +1,15 @@
 /**
- * dsh-agy-pilot — Browser half v0.3.0.
+ * dsh-agy-pilot — Browser half v0.5.0.
  *
- * - Compact rounded-rectangle text button (`AGY 领航` / `AGY 领航⚡`) in
- *   `conversation.input.right` (next to `prompt-enhance`).
- * - Hovering opens a portalled Antigravity-style control & quota card:
- *   1. Quick mode switch (`关` / `确认` / `全自动⚡`)
- *   2. AGY Model Cards + Reasoning Effort segmented pills (`Low | Medium | High | XHigh`)
- *      with `规划+审计同模` / `仅规划` / `仅审计` selector, persisted immediately via
- *      `POST /api/agy-pilot/models` (takes effect on next agy_plan / agy_audit with no restart)
- *   3. 5-hour & weekly remaining quota bars with countdown + CST reset times,
- *      automatically highlighting whichever quota group matches the selected model.
+ * - Compact self-explanatory rounded-rectangle button in `conversation.input.right`:
+ *   `AGY 领航 · 关` / `AGY 领航 · 确认` / `AGY 领航 · 全自动⚡` (and live elapsed
+ *   timer `AGY 规划中 00:42` while AGY is actively working).
+ * - Live transparent progress bar in `conversation.composer.dock` (hidden at 0px
+ *   when idle; auto-expands directly above the composer whenever AGY is grilling,
+ *   planning, or auditing, with an expandable timestamped step timeline).
+ * - Viewport-safe hover popover (never clips off the top on new/welcome pages,
+ *   with sticky header, AGY model cards, reasoning effort pills, intent mode &
+ *   grill engine switcher, and live 5h/weekly quota bars).
  *
  * All requests go through DSH's authenticated same-origin connection channel.
  */
@@ -39,6 +39,7 @@ window.__ModuleLoader__.load({
 		const MODELS_PATH = '/api/agy-pilot/models';
 
 		const CSS = [
+			/* Button in conversation.input.right */
 			'.dsh-ap_root{display:flex;flex:0 0 auto;align-items:center;min-width:0;position:relative;margin-inline-end:6px}',
 			'.dsh-ap_btn{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:5px;',
 			'height:22px;padding:0 8px;border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.32));',
@@ -52,22 +53,47 @@ window.__ModuleLoader__.load({
 			'.dsh-ap_btn[data-mode="confirm"]{color:var(--dsw-alias-brand-primary-new-colorprimary-new-color,#4176e6);',
 			'border-color:rgba(65,118,230,.55);background:rgba(65,118,230,.12)}',
 			'.dsh-ap_btn[data-mode="auto"]{color:#d97706;border-color:rgba(217,119,6,.58);background:rgba(217,119,6,.13)}',
+			'.dsh-ap_btn[data-busy="true"]{color:#2563eb;border-color:rgba(37,99,235,.65);background:rgba(37,99,235,.14)}',
 			'.dsh-ap_dot{width:6px;height:6px;border-radius:999px;flex:0 0 auto;background:currentColor;opacity:.45}',
-			'.dsh-ap_btn[data-mode="confirm"] .dsh-ap_dot,.dsh-ap_btn[data-mode="auto"] .dsh-ap_dot{opacity:1}',
-			'.dsh-ap_btn[data-busy="true"] .dsh-ap_dot{animation:dsh-ap-pulse 1.2s ease-in-out infinite}',
-			'.dsh-ap_bolt{font-size:10px;margin-inline-start:-2px;line-height:1}',
-			'@keyframes dsh-ap-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.28;transform:scale(.75)}}',
-			'@media (prefers-reduced-motion:reduce){.dsh-ap_btn[data-busy="true"] .dsh-ap_dot{animation:none}}',
+			'.dsh-ap_btn[data-mode="confirm"] .dsh-ap_dot,.dsh-ap_btn[data-mode="auto"] .dsh-ap_dot,.dsh-ap_btn[data-busy="true"] .dsh-ap_dot{opacity:1}',
+			'.dsh-ap_btn[data-busy="true"] .dsh-ap_dot{animation:dsh-ap-pulse 1.1s ease-in-out infinite}',
+			'@keyframes dsh-ap-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.25;transform:scale(.72)}}',
+			'@media (prefers-reduced-motion:reduce){.dsh-ap_btn[data-busy="true"] .dsh-ap_dot,.dsh-ap_dockDot{animation:none}}',
 
-			/* Hover Popover (AGY-style Model Cards + Effort + Quota) */
-			'.dsh-ap_pop{position:fixed;z-index:9999;width:332px;max-width:calc(100vw - 24px);max-height:78vh;overflow-y:auto;box-sizing:border-box;',
-			'padding:11px 12px;border-radius:11px;',
+			/* Live Progress Bar Dock in conversation.composer.dock (eliminates black-box waiting) */
+			'.dsh-ap_dock{box-sizing:border-box;width:100%;margin-bottom:6px;padding:7px 10px;border-radius:9px;',
+			'border:1px solid rgba(65,118,230,.38);background:var(--dsw-alias-bg-layer-2,rgba(65,118,230,.08));',
+			'color:var(--dsw-alias-label-primary,inherit);font-size:12px;line-height:1.35}',
+			'.dsh-ap_dockTop{display:flex;align-items:center;gap:8px;min-width:0}',
+			'.dsh-ap_dockDot{width:8px;height:8px;border-radius:999px;flex:0 0 auto;background:#3b82f6;',
+			'box-shadow:0 0 0 3px rgba(59,130,246,.22);animation:dsh-ap-pulse 1.1s ease-in-out infinite}',
+			'.dsh-ap_dockStage{font-weight:600;color:#3b82f6;white-space:nowrap;flex:0 0 auto}',
+			'.dsh-ap_dockTimer{font-size:11px;font-variant-numeric:tabular-nums;padding:1px 5px;border-radius:4px;',
+			'background:rgba(59,130,246,.14);color:#3b82f6;font-weight:600;white-space:nowrap;flex:0 0 auto}',
+			'.dsh-ap_dockModel{font-size:10px;color:var(--dsw-alias-label-secondary,#8a94a6);white-space:nowrap;flex:0 0 auto}',
+			'.dsh-ap_dockStep{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;',
+			'font-size:11px;color:var(--dsw-alias-label-primary,inherit)}',
+			'.dsh-ap_dockToggle{flex:0 0 auto;border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.3));',
+			'border-radius:5px;background:transparent;color:var(--dsw-alias-label-secondary,#8a94a6);',
+			'font:inherit;font-size:10px;padding:2px 6px;cursor:pointer;white-space:nowrap}',
+			'.dsh-ap_dockToggle:hover{color:var(--dsw-alias-label-primary,inherit);border-color:rgba(65,118,230,.5)}',
+			'.dsh-ap_dockLog{margin-top:6px;padding-top:6px;border-top:1px dashed var(--dsw-alias-border-l1,rgba(128,128,128,.22));',
+			'max-height:130px;overflow-y:auto;display:flex;flex-direction:column;gap:3px;font-size:11px}',
+			'.dsh-ap_dockRow{display:flex;gap:7px;align-items:baseline}',
+			'.dsh-ap_dockAt{font-size:10px;color:var(--dsw-alias-label-secondary,#8a94a6);font-variant-numeric:tabular-nums;flex:0 0 auto}',
+			'.dsh-ap_dockMsg{color:var(--dsw-alias-label-primary,inherit);word-break:break-word}',
+
+			/* Hover Popover (viewport-safe, sticky header so top is NEVER clipped) */
+			'.dsh-ap_pop{position:fixed;z-index:9999;width:332px;max-width:calc(100vw - 24px);overflow-y:auto;box-sizing:border-box;',
+			'padding:0 12px 10px;border-radius:11px;',
 			'border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.28));',
 			'background:var(--dsw-alias-bg-layer-1,#1b1f27);color:var(--dsw-alias-label-primary,#eef2f7);',
-			'box-shadow:0 12px 32px rgba(0,0,0,.32),0 2px 10px rgba(0,0,0,.18);',
-			'font-family:var(--dsw-font-family,system-ui,-apple-system,sans-serif);font-size:12px;line-height:1.4}',
-			'.dsh-ap_popHead{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:9px;',
-			'padding-bottom:7px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18))}',
+			'box-shadow:0 12px 32px rgba(0,0,0,.28),0 2px 10px rgba(0,0,0,.16);',
+			'font-family:var(--dsw-font-family,system-ui,-apple-system,sans-serif);font-size:12px;line-height:1.35}',
+			'.dsh-ap_popHead{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:6px;',
+			'margin:0 -12px 8px;padding:9px 12px 7px;',
+			'background:var(--dsw-alias-bg-layer-1,#1b1f27);',
+			'border-bottom:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18))}',
 			'.dsh-ap_popTitle{display:flex;align-items:center;gap:6px;font-weight:600;font-size:12px;white-space:nowrap}',
 			'.dsh-ap_modeSeg{display:inline-flex;align-items:center;padding:1px;border-radius:7px;',
 			'background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.16));gap:1px}',
@@ -75,32 +101,35 @@ window.__ModuleLoader__.load({
 			'font:inherit;font-size:10px;padding:2px 6px;border-radius:5px;cursor:pointer;white-space:nowrap}',
 			'.dsh-ap_modeOpt:hover{color:var(--dsw-alias-label-primary,inherit)}',
 			'.dsh-ap_modeOpt[data-active="true"]{background:var(--dsw-alias-bg-layer-1,#272d38);color:var(--dsw-alias-label-primary,#fff);font-weight:600}',
-			'.dsh-ap_modeOpt[data-active="true"][data-val="confirm"]{color:#6092ff}',
-			'.dsh-ap_modeOpt[data-active="true"][data-val="auto"]{color:#f59e0b}',
+			'.dsh-ap_modeOpt[data-active="true"][data-val="confirm"]{color:#4176e6}',
+			'.dsh-ap_modeOpt[data-active="true"][data-val="auto"]{color:#d97706}',
 			'.dsh-ap_refreshBtn{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;',
 			'padding:0;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,#9aa4b2);',
 			'cursor:pointer;font-size:13px;line-height:1;flex:0 0 auto}',
 			'.dsh-ap_refreshBtn:hover:not(:disabled){background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.14));color:var(--dsw-alias-label-primary,currentColor)}',
 			'.dsh-ap_refreshBtn:disabled{opacity:.45;cursor:progress}',
 
-			/* Model cards + effort selector */
-			'.dsh-ap_sec{margin-bottom:10px;padding-bottom:9px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}',
-			'.dsh-ap_secHead{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px}',
+			/* Mode legend bar */
+			'.dsh-ap_modeHint{font-size:10px;color:var(--dsw-alias-label-secondary,#8a94a6);margin:-3px 0 7px;line-height:1.35}',
+
+			/* Model cards + effort + intent */
+			'.dsh-ap_sec{margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16))}',
+			'.dsh-ap_secHead{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px}',
 			'.dsh-ap_secTitle{font-size:11px;font-weight:600;color:var(--dsw-alias-label-primary,inherit)}',
 			'.dsh-ap_scopeSeg{display:inline-flex;align-items:center;padding:1px;border-radius:6px;',
 			'background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.14));gap:1px}',
 			'.dsh-ap_scopeBtn{border:0;background:transparent;color:var(--dsw-alias-label-secondary,#9aa4b2);',
 			'font:inherit;font-size:10px;padding:1px 6px;border-radius:5px;cursor:pointer;white-space:nowrap}',
 			'.dsh-ap_scopeBtn[data-active="true"]{background:var(--dsw-alias-bg-layer-1,#272d38);color:var(--dsw-alias-label-primary,#fff);font-weight:600}',
-			'.dsh-ap_modelGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-bottom:7px}',
-			'.dsh-ap_modelCard{box-sizing:border-box;display:flex;flex-direction:column;align-items:flex-start;gap:2px;',
-			'padding:5px 7px;border-radius:7px;border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.22));',
+			'.dsh-ap_modelGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin-bottom:6px}',
+			'.dsh-ap_modelCard{box-sizing:border-box;display:flex;flex-direction:column;align-items:flex-start;gap:1px;',
+			'padding:4px 7px;border-radius:7px;border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.22));',
 			'background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.08));color:var(--dsw-alias-label-primary,inherit);',
 			'cursor:pointer;text-align:left;font:inherit;transition:border-color 120ms ease,background-color 120ms ease}',
 			'.dsh-ap_modelCard:hover{border-color:rgba(96,146,255,.5);background:rgba(65,118,230,.08)}',
-			'.dsh-ap_modelCard[data-active="true"]{border-color:#4176e6;background:rgba(65,118,230,.16)}',
-			'.dsh-ap_modelName{font-size:11px;font-weight:600;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}',
-			'.dsh-ap_modelMeta{font-size:9px;color:var(--dsw-alias-label-secondary,#8a94a6);display:flex;align-items:center;gap:4px}',
+			'.dsh-ap_modelCard[data-active="true"]{border-color:#4176e6;background:rgba(65,118,230,.15)}',
+			'.dsh-ap_modelName{font-size:11px;font-weight:600;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}',
+			'.dsh-ap_modelMeta{font-size:9px;color:var(--dsw-alias-label-secondary,#8a94a6)}',
 			'.dsh-ap_effortRow{display:flex;align-items:center;justify-content:space-between;gap:8px}',
 			'.dsh-ap_effortLabel{font-size:11px;color:var(--dsw-alias-label-secondary,#9aa4b2);white-space:nowrap}',
 			'.dsh-ap_effortPills{display:inline-flex;align-items:center;gap:3px;flex-wrap:wrap;justify-content:flex-end}',
@@ -109,35 +138,35 @@ window.__ModuleLoader__.load({
 			'font-weight:500;padding:2px 7px;cursor:pointer;line-height:1.2;transition:all 120ms ease}',
 			'.dsh-ap_effortBtn:hover{border-color:rgba(96,146,255,.55);color:var(--dsw-alias-label-primary,inherit)}',
 			'.dsh-ap_effortBtn[data-active="true"]{border-color:#4176e6;background:#4176e6;color:#fff;font-weight:600}',
-			'.dsh-ap_intentRow{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:7px;padding-top:7px;',
+			'.dsh-ap_intentRow{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:6px;padding-top:6px;',
 			'border-top:1px dashed var(--dsw-alias-border-l1,rgba(128,128,128,.18))}',
-			'.dsh-ap_engineRow{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:5px}',
+			'.dsh-ap_engineRow{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:4px}',
 			'.dsh-ap_intentBtn{border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.26));border-radius:5px;',
 			'background:transparent;color:var(--dsw-alias-label-secondary,#9aa4b2);font:inherit;font-size:10px;',
 			'font-weight:500;padding:2px 6px;cursor:pointer;line-height:1.2;transition:all 120ms ease}',
 			'.dsh-ap_intentBtn:hover{border-color:rgba(96,146,255,.55);color:var(--dsw-alias-label-primary,inherit)}',
-			'.dsh-ap_intentBtn[data-active="true"]{border-color:#10b981;background:rgba(16,185,129,.18);color:#34d399;font-weight:600}',
-			'.dsh-ap_intentBtn[data-active="true"][data-intent="boost"]{border-color:#a855f7;background:rgba(168,85,247,.18);color:#c084fc}',
-			'.dsh-ap_intentBtn[data-active="true"][data-intent="direct"]{border-color:#64748b;background:rgba(100,116,139,.2);color:var(--dsw-alias-label-primary,#fff)}',
+			'.dsh-ap_intentBtn[data-active="true"]{border-color:#10b981;background:rgba(16,185,129,.18);color:#10b981;font-weight:600}',
+			'.dsh-ap_intentBtn[data-active="true"][data-intent="boost"]{border-color:#a855f7;background:rgba(168,85,247,.18);color:#a855f7}',
+			'.dsh-ap_intentBtn[data-active="true"][data-intent="direct"]{border-color:#64748b;background:rgba(100,116,139,.2);color:var(--dsw-alias-label-primary,inherit)}',
 
 			/* Quota bars */
-			'.dsh-ap_group{margin-bottom:8px}',
+			'.dsh-ap_group{margin-bottom:7px}',
 			'.dsh-ap_group:last-of-type{margin-bottom:0}',
-			'.dsh-ap_groupName{font-size:11px;font-weight:600;color:var(--dsw-alias-label-secondary,#9aa4b2);margin-bottom:4px;',
+			'.dsh-ap_groupName{font-size:11px;font-weight:600;color:var(--dsw-alias-label-secondary,#9aa4b2);margin-bottom:3px;',
 			'display:flex;align-items:center;justify-content:space-between}',
-			'.dsh-ap_group[data-primary="true"] .dsh-ap_groupName{color:var(--dsw-alias-label-primary,#eef2f7)}',
-			'.dsh-ap_groupTag{font-size:9px;font-weight:500;padding:1px 5px;border-radius:4px;background:rgba(65,118,230,.18);color:#6092ff}',
-			'.dsh-ap_bucket{margin-bottom:5px}',
+			'.dsh-ap_group[data-primary="true"] .dsh-ap_groupName{color:var(--dsw-alias-label-primary,inherit)}',
+			'.dsh-ap_groupTag{font-size:9px;font-weight:500;padding:1px 5px;border-radius:4px;background:rgba(65,118,230,.18);color:#4176e6}',
+			'.dsh-ap_bucket{margin-bottom:4px}',
 			'.dsh-ap_bucket:last-child{margin-bottom:0}',
 			'.dsh-ap_bRow{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:2px}',
 			'.dsh-ap_bLabel{font-size:11px;color:var(--dsw-alias-label-primary,inherit)}',
 			'.dsh-ap_bPct{font-size:11px;font-weight:600;font-variant-numeric:tabular-nums}',
-			'.dsh-ap_bar{height:5px;border-radius:999px;background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.22));overflow:hidden;margin-bottom:2px}',
+			'.dsh-ap_bar{height:4px;border-radius:999px;background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.22));overflow:hidden;margin-bottom:2px}',
 			'.dsh-ap_barFill{height:100%;border-radius:999px;transition:width 240ms ease}',
 			'.dsh-ap_reset{font-size:10px;color:var(--dsw-alias-label-secondary,#8a94a6);font-variant-numeric:tabular-nums}',
 			'.dsh-ap_muted{font-size:11px;color:var(--dsw-alias-label-secondary,#8a94a6);padding:4px 0}',
 			'.dsh-ap_err{font-size:11px;color:var(--dsw-alias-state-error-primary,#ef4444);padding:4px 0;word-break:break-word}',
-			'.dsh-ap_foot{margin-top:8px;padding-top:7px;border-top:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));',
+			'.dsh-ap_foot{margin-top:7px;padding-top:6px;border-top:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.18));',
 			'font-size:10px;color:var(--dsw-alias-label-secondary,#8a94a6);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}',
 			'.dsh-ap_runNote{margin-top:6px;padding:5px 7px;border-radius:6px;font-size:10px;',
 			'background:rgba(65,118,230,.1);color:var(--dsw-alias-label-primary,inherit);word-break:break-word}',
@@ -170,6 +199,27 @@ window.__ModuleLoader__.load({
 			return includeDate ? `${mm}/${dd} ${hh}:${mi} CST` : `${hh}:${mi} CST`;
 		}
 
+		function formatClockCst(iso) {
+			if (!iso) return '';
+			const ms = Date.parse(iso);
+			if (!Number.isFinite(ms)) return '';
+			const d = new Date(ms + 8 * 3600 * 1000);
+			const hh = String(d.getUTCHours()).padStart(2, '0');
+			const mi = String(d.getUTCMinutes()).padStart(2, '0');
+			const ss = String(d.getUTCSeconds()).padStart(2, '0');
+			return `${hh}:${mi}:${ss}`;
+		}
+
+		function formatElapsed(startedAtIso, nowMs) {
+			if (!startedAtIso) return '00:00';
+			const startMs = Date.parse(startedAtIso);
+			if (!Number.isFinite(startMs)) return '00:00';
+			const sec = Math.max(0, Math.floor((nowMs - startMs) / 1000));
+			const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+			const ss = String(sec % 60).padStart(2, '0');
+			return `${mm}:${ss}`;
+		}
+
 		function formatResetLabel(iso, windowKind) {
 			if (!iso) return '重置时间未知';
 			const ms = Date.parse(iso);
@@ -189,17 +239,6 @@ window.__ModuleLoader__.load({
 			return cst ? `${countdown}（${cst}）` : countdown;
 		}
 
-		function formatUpdatedClock(iso) {
-			if (!iso) return '';
-			const ms = Date.parse(iso);
-			if (!Number.isFinite(ms)) return '';
-			const d = new Date(ms + 8 * 3600 * 1000);
-			const hh = String(d.getUTCHours()).padStart(2, '0');
-			const mi = String(d.getUTCMinutes()).padStart(2, '0');
-			const ss = String(d.getUTCSeconds()).padStart(2, '0');
-			return `${hh}:${mi}:${ss} CST`;
-		}
-
 		function findFamilyAndEffort(families, modelId) {
 			for (const fam of families) {
 				for (const ef of fam.efforts || []) {
@@ -214,7 +253,6 @@ window.__ModuleLoader__.load({
 			if (list.length === 0) return null;
 			const exact = list.find((e) => e.effort === preferredEffort);
 			if (exact) return exact;
-			// Prefer highest available reasoning effort (xhigh -> high -> medium -> last)
 			return list[list.length - 1];
 		}
 
@@ -229,11 +267,207 @@ window.__ModuleLoader__.load({
 			return modelId;
 		}
 
+		function stageTitle(kind) {
+			if (kind === 'grilling') return 'AGY 拷问中';
+			if (kind === 'auditing') return 'AGY 终审中';
+			return 'AGY 规划中';
+		}
+
+		// ── Shared per-session state store (shared between Button and Progress Dock) ──
+		const sessionStore = (() => {
+			/** @type {Map<string, { state: object, listeners: Set<Function>, timer: any }>} */
+			const entries = new Map();
+
+			const ensure = (sid) => {
+				if (!entries.has(sid)) {
+					entries.set(sid, {
+						state: {
+							mode: 'off',
+							activeRun: null,
+							liveActivity: null,
+							config: null,
+						},
+						listeners: new Set(),
+						timer: null,
+						inFlight: false,
+					});
+				}
+				return entries.get(sid);
+			};
+
+			const emit = (sid) => {
+				const entry = entries.get(sid);
+				if (!entry) return;
+				for (const fn of entry.listeners) {
+					try { fn(); } catch {}
+				}
+			};
+
+			const pollOnce = async (sid) => {
+				if (!sid) return;
+				const entry = ensure(sid);
+				if (entry.inFlight) return;
+				entry.inFlight = true;
+				try {
+					const res = await fetch(`${STATE_PATH}?sessionId=${encodeURIComponent(sid)}`, {
+						method: 'GET',
+						credentials: 'same-origin',
+						cache: 'no-store',
+					});
+					if (!res.ok) return;
+					const data = await res.json();
+					if (data?.ok !== true) return;
+					entry.state = {
+						mode: data.mode === 'confirm' || data.mode === 'auto' ? data.mode : 'off',
+						activeRun: data.activeRun ?? null,
+						liveActivity: data.liveActivity ?? null,
+						config: data.config ?? entry.state.config,
+					};
+					emit(sid);
+				} catch {
+					// Ignore transient network errors
+				} finally {
+					entry.inFlight = false;
+					scheduleNext(sid);
+				}
+			};
+
+			const scheduleNext = (sid) => {
+				const entry = entries.get(sid);
+				if (!entry || entry.listeners.size === 0) return;
+				if (entry.timer) clearTimeout(entry.timer);
+				const busy = Boolean(
+					entry.state.liveActivity ||
+					(entry.state.activeRun && (entry.state.activeRun.phase === 'planning' || entry.state.activeRun.phase === 'auditing')),
+				);
+				const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+				const delayMs = hidden ? 10000 : busy ? 1500 : 3000;
+				entry.timer = setTimeout(() => {
+					entry.timer = null;
+					pollOnce(sid);
+				}, delayMs);
+			};
+
+			return {
+				get(sid) {
+					if (!sid) return { mode: 'off', activeRun: null, liveActivity: null, config: null };
+					return ensure(sid).state;
+				},
+				patch(sid, partial) {
+					if (!sid) return;
+					const entry = ensure(sid);
+					entry.state = { ...entry.state, ...partial };
+					emit(sid);
+				},
+				refresh(sid) {
+					if (sid) pollOnce(sid);
+				},
+				subscribe(sid, fn) {
+					if (!sid) return () => {};
+					const entry = ensure(sid);
+					const wasEmpty = entry.listeners.size === 0;
+					entry.listeners.add(fn);
+					if (wasEmpty) {
+						pollOnce(sid);
+					}
+					return () => {
+						entry.listeners.delete(fn);
+						if (entry.listeners.size === 0 && entry.timer) {
+							clearTimeout(entry.timer);
+							entry.timer = null;
+						}
+					};
+				},
+			};
+		})();
+
+		/** Derive unified live activity (from in-flight liveActivity or activeRun planning/auditing fallback). */
+		function resolveLiveActivity(snapshot) {
+			if (snapshot.liveActivity) return snapshot.liveActivity;
+			const run = snapshot.activeRun;
+			if (run && (run.phase === 'planning' || run.phase === 'auditing')) {
+				return {
+					kind: run.phase,
+					id: run.runId,
+					model: snapshot.config?.planModel || 'gemini-4-neon-xhigh',
+					startedAt: run.startedAt || run.updatedAt,
+					updatedAt: run.updatedAt,
+					lastProgress: run.lastProgress || '正在运行中...',
+					events: Array.isArray(run.progressTail) ? run.progressTail : [],
+				};
+			}
+			return null;
+		}
+
+		// ── Slot 1: Live Progress Dock directly above the composer ──────────────────
+		function AgyProgressDock(props) {
+			const { sessionId } = props;
+			const [, bump] = useState(0);
+			const [expanded, setExpanded] = useState(false);
+			const [nowMs, setNowMs] = useState(() => Date.now());
+
+			useEffect(() => sessionStore.subscribe(sessionId, () => bump((v) => v + 1)), [sessionId]);
+
+			const snap = sessionStore.get(sessionId);
+			const live = resolveLiveActivity(snap);
+
+			useEffect(() => {
+				if (!live) return undefined;
+				setNowMs(Date.now());
+				const t = setInterval(() => setNowMs(Date.now()), 1000);
+				return () => clearInterval(t);
+			}, [Boolean(live), live?.startedAt]);
+
+			if (!live) return null;
+
+			const elapsed = formatElapsed(live.startedAt, nowMs);
+			const events = Array.isArray(live.events) ? live.events : [];
+
+			return h(
+				'div',
+				{ className: 'dsh-ap_dock', role: 'status', 'aria-live': 'polite' },
+				h(
+					'div',
+					{ className: 'dsh-ap_dockTop' },
+					h('span', { className: 'dsh-ap_dockDot', 'aria-hidden': 'true' }),
+					h('span', { className: 'dsh-ap_dockStage' }, stageTitle(live.kind)),
+					h('span', { className: 'dsh-ap_dockTimer' }, elapsed),
+					live.model && h('span', { className: 'dsh-ap_dockModel' }, live.model),
+					h('span', { className: 'dsh-ap_dockStep', title: live.lastProgress }, live.lastProgress || '正在深度思考...'),
+					h(
+						'button',
+						{
+							type: 'button',
+							className: 'dsh-ap_dockToggle',
+							onClick: () => setExpanded((v) => !v),
+						},
+						expanded ? `收起 ▴` : `过程 (${events.length}) ▾`,
+					),
+				),
+				expanded &&
+					events.length > 0 &&
+					h(
+						'div',
+						{ className: 'dsh-ap_dockLog' },
+						events.map((ev, idx) =>
+							h(
+								'div',
+								{ key: `${ev.at}-${idx}`, className: 'dsh-ap_dockRow' },
+								h('span', { className: 'dsh-ap_dockAt' }, formatClockCst(ev.at)),
+								h('span', { className: 'dsh-ap_dockMsg' }, ev.text),
+							),
+						),
+					),
+			);
+		}
+
+		// ── Hover Popover (viewport-safe positioning, sticky header) ───────────────
 		function PilotPopover(props) {
 			const {
 				anchorRect,
 				mode,
 				activeRun,
+				liveActivity,
 				usage,
 				usageLoading,
 				modelsData,
@@ -258,12 +492,32 @@ window.__ModuleLoader__.load({
 
 			const popWidth = 332;
 			const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+			const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
 			const left = anchorRect
 				? Math.max(12, Math.min(vw - popWidth - 12, anchorRect.left + anchorRect.width / 2 - popWidth / 2))
 				: 12;
-			const bottom = anchorRect && typeof window !== 'undefined'
-				? Math.max(12, window.innerHeight - anchorRect.top + 8)
-				: 56;
+
+			// Viewport-safe vertical placement: never clip above top=12px or below bottom=12px
+			let posStyle;
+			if (anchorRect) {
+				const spaceAbove = Math.floor(anchorRect.top - 16);
+				const spaceBelow = Math.floor(vh - anchorRect.bottom - 16);
+				if (spaceAbove >= 360 || spaceAbove >= spaceBelow) {
+					posStyle = {
+						left: `${Math.round(left)}px`,
+						bottom: `${Math.max(12, Math.round(vh - anchorRect.top + 8))}px`,
+						maxHeight: `${Math.max(200, Math.min(spaceAbove, vh - 24))}px`,
+					};
+				} else {
+					posStyle = {
+						left: `${Math.round(left)}px`,
+						top: `${Math.max(12, Math.round(anchorRect.bottom + 8))}px`,
+						maxHeight: `${Math.max(200, Math.min(spaceBelow, vh - 24))}px`,
+					};
+				}
+			} else {
+				posStyle = { left: '12px', bottom: '56px', maxHeight: `${Math.max(200, vh - 72)}px` };
+			}
 
 			const families = Array.isArray(modelsData?.families) ? modelsData.families : [];
 			const activeModelId = editScope === 'audit' ? auditModel : planModel;
@@ -300,7 +554,6 @@ window.__ModuleLoader__.load({
 				}
 			};
 
-			// Highlight the quota group(s) actually used by planModel / auditModel
 			const usedGroups = new Set();
 			for (const mid of [planModel, auditModel]) {
 				if (/^claude|gpt|openai/i.test(mid || '')) usedGroups.add('claude');
@@ -309,6 +562,12 @@ window.__ModuleLoader__.load({
 
 			const groups = Array.isArray(usage?.groups) ? usage.groups : [];
 			const loadingAny = usageLoading || modelsLoading;
+			const modeExplain =
+				mode === 'off'
+					? '当前关闭：普通聊天不调用 AGY（遇到大活主控会按需提醒）'
+					: mode === 'confirm'
+						? '确认模式：AGY 拆完任务暂停等你点同意，再派 DSH 小队并发执行'
+						: '全自动⚡：AGY 拆完跳过暂停，直接派 DSH 小队干完并送 AGY 终审';
 
 			const card = h(
 				'div',
@@ -316,11 +575,10 @@ window.__ModuleLoader__.load({
 					className: 'dsh-ap_pop',
 					role: 'dialog',
 					'aria-label': 'AGY 领航模型与额度设置',
-					style: { left: `${Math.round(left)}px`, bottom: `${Math.round(bottom)}px` },
+					style: posStyle,
 					onMouseEnter,
 					onMouseLeave,
 				},
-				// 1. Header + quick mode switcher + refresh
 				h(
 					'div',
 					{ className: 'dsh-ap_popHead' },
@@ -329,9 +587,9 @@ window.__ModuleLoader__.load({
 						'div',
 						{ className: 'dsh-ap_modeSeg', role: 'group', 'aria-label': '领航模式' },
 						[
-							{ val: 'off', label: '关' },
-							{ val: 'confirm', label: '确认' },
-							{ val: 'auto', label: '全自动⚡' },
+							{ val: 'off', label: '关', tip: '关闭领航：普通聊天不调用 AGY' },
+							{ val: 'confirm', label: '确认', tip: '确认模式：规划拆解后暂停等你确认再派小队' },
+							{ val: 'auto', label: '全自动⚡', tip: '全自动模式：拆解后直接派小队干到底并终审' },
 						].map((opt) =>
 							h(
 								'button',
@@ -339,6 +597,7 @@ window.__ModuleLoader__.load({
 									key: opt.val,
 									type: 'button',
 									className: 'dsh-ap_modeOpt',
+									title: opt.tip,
 									'data-val': opt.val,
 									'data-active': mode === opt.val ? 'true' : 'false',
 									onClick: (e) => {
@@ -368,8 +627,9 @@ window.__ModuleLoader__.load({
 						loadingAny ? '…' : '↻',
 					),
 				),
+				h('div', { className: 'dsh-ap_modeHint' }, modeExplain),
 
-				// 2. AGY Model Cards + Reasoning Effort Picker
+				// 2. AGY Model Cards + Reasoning Effort + Intent Preprocessing
 				h(
 					'div',
 					{ className: 'dsh-ap_sec' },
@@ -381,9 +641,9 @@ window.__ModuleLoader__.load({
 							'div',
 							{ className: 'dsh-ap_scopeSeg' },
 							[
-								{ id: 'both', label: '同模' },
-								{ id: 'plan', label: '规划' },
-								{ id: 'audit', label: '审计' },
+								{ id: 'both', label: '同模', tip: '规划与终审共用同一个模型' },
+								{ id: 'plan', label: '规划', tip: '单独指定开头规划模型' },
+								{ id: 'audit', label: '审计', tip: '单独指定结尾终审模型' },
 							].map((sc) =>
 								h(
 									'button',
@@ -391,6 +651,7 @@ window.__ModuleLoader__.load({
 										key: sc.id,
 										type: 'button',
 										className: 'dsh-ap_scopeBtn',
+										title: sc.tip,
 										'data-active': editScope === sc.id ? 'true' : 'false',
 										onClick: (e) => {
 											e.preventDefault();
@@ -406,7 +667,7 @@ window.__ModuleLoader__.load({
 					modelsLoading && families.length === 0
 						? h('div', { className: 'dsh-ap_muted' }, '正在读取 AGY 可用模型...')
 						: families.length === 0
-							? h('div', { className: 'dsh-ap_err' }, `模型列表读取失败：${modelsData?.error || '请确认 agy 已登录'}`)
+							? h('div', { className: 'dsh-ap_err' }, `模型列表读取失败：${modelsData?.error || '请确认本机 agy 已登录'}`)
 							: h(
 									React.Fragment,
 									null,
@@ -470,7 +731,6 @@ window.__ModuleLoader__.load({
 											),
 										),
 								),
-					// Intent preprocessing selector: Grill (/grill-me) | Boost (/boost) | Direct
 					h(
 						'div',
 						{ className: 'dsh-ap_intentRow' },
@@ -535,7 +795,7 @@ window.__ModuleLoader__.load({
 						),
 				),
 
-				// 3. AGY 5h & Weekly Quota section
+				// 3. Quota section
 				usageLoading && groups.length === 0
 					? h('div', { className: 'dsh-ap_muted' }, '正在读取 AGY 5小时 / 周额度...')
 					: usage?.ok === false && groups.length === 0
@@ -577,14 +837,15 @@ window.__ModuleLoader__.load({
 								);
 							}),
 
-				activeRun &&
+				(liveActivity || activeRun) &&
 					h(
 						'div',
 						{ className: 'dsh-ap_runNote' },
-						`当前任务：${activeRun.runId} [${activeRun.phase}]${activeRun.lastProgress ? ` · ${activeRun.lastProgress}` : ''}`,
+						liveActivity
+							? `${stageTitle(liveActivity.kind)}：${liveActivity.lastProgress || '正在思考...'}`
+							: `当前任务：${activeRun.runId} [${activeRun.phase}]${activeRun.lastProgress ? ` · ${activeRun.lastProgress}` : ''}`,
 					),
 
-				// 4. Footer summary
 				h(
 					'div',
 					{ className: 'dsh-ap_foot' },
@@ -596,7 +857,7 @@ window.__ModuleLoader__.load({
 								? shortModelLabel(families, planModel)
 								: `规:${shortModelLabel(families, planModel)} / 审:${shortModelLabel(families, auditModel)}`),
 					),
-					h('span', null, usage?.fetchedAt ? `更新 ${formatUpdatedClock(usage.fetchedAt)}` : ''),
+					h('span', null, usage?.fetchedAt ? `更新 ${formatClockCst(usage.fetchedAt)} CST` : ''),
 				),
 			);
 
@@ -606,13 +867,14 @@ window.__ModuleLoader__.load({
 			return card;
 		}
 
+		// ── Slot 2: Self-Explanatory Composer Toggle Button ────────────────────────
 		function AgyPilotControl(props) {
 			const { sessionId } = props;
-			const [mode, setMode] = useState('off');
-			const [activeRun, setActiveRun] = useState(null);
+			const [, bump] = useState(0);
 			const [saving, setSaving] = useState(false);
 			const [hoverOpen, setHoverOpen] = useState(false);
 			const [anchorRect, setAnchorRect] = useState(null);
+			const [nowMs, setNowMs] = useState(() => Date.now());
 
 			const [usage, setUsage] = useState(null);
 			const [usageLoading, setUsageLoading] = useState(false);
@@ -642,31 +904,27 @@ window.__ModuleLoader__.load({
 				}
 			}, []);
 
-			const refreshState = useCallback(async (signal) => {
-				if (!sessionId) return;
-				try {
-					const res = await fetch(`${STATE_PATH}?sessionId=${encodeURIComponent(sessionId)}`, {
-						method: 'GET',
-						credentials: 'same-origin',
-						cache: 'no-store',
-						signal,
-					});
-					if (!res.ok) return;
-					const data = await res.json();
-					if (!mountedRef.current || data?.ok !== true) return;
-					if (data.mode === 'off' || data.mode === 'confirm' || data.mode === 'auto') {
-						setMode(data.mode);
-					}
-					setActiveRun(data.activeRun ?? null);
-					if (data.config?.planModel) setPlanModel(data.config.planModel);
-					if (data.config?.auditModel) setAuditModel(data.config.auditModel);
-					if (typeof data.config?.syncModels === 'boolean') setSyncModels(data.config.syncModels);
-					if (data.config?.intentMode) setIntentMode(data.config.intentMode);
-					if (data.config?.grillEngine) setGrillEngine(data.config.grillEngine);
-				} catch {
-					// Keep previous state on transient network error
-				}
-			}, [sessionId]);
+			useEffect(() => sessionStore.subscribe(sessionId, () => bump((v) => v + 1)), [sessionId]);
+
+			const snap = sessionStore.get(sessionId);
+			const mode = snap.mode;
+			const activeRun = snap.activeRun;
+			const live = resolveLiveActivity(snap);
+
+			useEffect(() => {
+				if (snap.config?.planModel) setPlanModel(snap.config.planModel);
+				if (snap.config?.auditModel) setAuditModel(snap.config.auditModel);
+				if (typeof snap.config?.syncModels === 'boolean') setSyncModels(snap.config.syncModels);
+				if (snap.config?.intentMode) setIntentMode(snap.config.intentMode);
+				if (snap.config?.grillEngine) setGrillEngine(snap.config.grillEngine);
+			}, [snap.config]);
+
+			useEffect(() => {
+				if (!live) return undefined;
+				setNowMs(Date.now());
+				const t = setInterval(() => setNowMs(Date.now()), 1000);
+				return () => clearInterval(t);
+			}, [Boolean(live), live?.startedAt]);
 
 			const fetchUsage = useCallback(async (force = false) => {
 				setUsageLoading(true);
@@ -716,35 +974,19 @@ window.__ModuleLoader__.load({
 
 			useEffect(() => {
 				mountedRef.current = true;
-				const ctrl = new AbortController();
-				refreshState(ctrl.signal);
-				// Silently warm browser state from host caches so first hover pops up in 0ms
 				fetchUsage(false);
 				fetchModels(false);
 				return () => {
 					mountedRef.current = false;
 					clearHoverTimers();
-					ctrl.abort();
 				};
-			}, [refreshState, fetchUsage, fetchModels, clearHoverTimers]);
-
-			// Poll run state only when enabled or active
-			useEffect(() => {
-				if (!sessionId) return undefined;
-				const busy = activeRun && (activeRun.phase === 'planning' || activeRun.phase === 'auditing');
-				if (mode === 'off' && !activeRun) return undefined;
-				const intervalMs = busy ? 2500 : 12000;
-				const timer = setInterval(() => {
-					refreshState();
-				}, intervalMs);
-				return () => clearInterval(timer);
-			}, [sessionId, mode, activeRun, refreshState]);
+			}, [fetchUsage, fetchModels, clearHoverTimers]);
 
 			const updateMode = useCallback(async (nextMode) => {
 				if (!sessionId || saving) return;
 				setSaving(true);
 				const prev = mode;
-				setMode(nextMode);
+				sessionStore.patch(sessionId, { mode: nextMode });
 				try {
 					const res = await fetch(MODE_PATH, {
 						method: 'POST',
@@ -753,15 +995,15 @@ window.__ModuleLoader__.load({
 						body: JSON.stringify({ sessionId, mode: nextMode }),
 					});
 					if (!res.ok) {
-						if (mountedRef.current) setMode(prev);
+						if (mountedRef.current) sessionStore.patch(sessionId, { mode: prev });
 						return;
 					}
 					const data = await res.json();
 					if (mountedRef.current && data?.ok === true && data.mode) {
-						setMode(data.mode);
+						sessionStore.patch(sessionId, { mode: data.mode });
 					}
 				} catch {
-					if (mountedRef.current) setMode(prev);
+					if (mountedRef.current) sessionStore.patch(sessionId, { mode: prev });
 				} finally {
 					if (mountedRef.current) setSaving(false);
 				}
@@ -818,7 +1060,6 @@ window.__ModuleLoader__.load({
 				}
 			}, [savingModel, planModel, auditModel, syncModels, intentMode, grillEngine]);
 
-			// Left-click cycles: off -> confirm -> auto -> off
 			const onPrimaryClick = useCallback((event) => {
 				event.preventDefault();
 				event.stopPropagation();
@@ -826,7 +1067,6 @@ window.__ModuleLoader__.load({
 				updateMode(next);
 			}, [mode, updateMode]);
 
-			// Right-click directly toggles confirm <-> auto
 			const onContextMenu = useCallback((event) => {
 				event.preventDefault();
 				event.stopPropagation();
@@ -861,9 +1101,17 @@ window.__ModuleLoader__.load({
 			const refreshAll = useCallback(() => {
 				fetchUsage(true);
 				fetchModels(true);
-			}, [fetchUsage, fetchModels]);
+				sessionStore.refresh(sessionId);
+			}, [fetchUsage, fetchModels, sessionId]);
 
-			const busy = Boolean(activeRun && (activeRun.phase === 'planning' || activeRun.phase === 'auditing'));
+			const busy = Boolean(live);
+			const btnLabel = busy
+				? `${stageTitle(live.kind)} ${formatElapsed(live.startedAt, nowMs)}`
+				: mode === 'confirm'
+					? 'AGY 领航 · 确认'
+					: mode === 'auto'
+						? 'AGY 领航 · 全自动⚡'
+						: 'AGY 领航 · 关';
 
 			return h(
 				'div',
@@ -881,20 +1129,20 @@ window.__ModuleLoader__.load({
 						'data-mode': mode,
 						'data-busy': busy ? 'true' : 'false',
 						disabled: saving || !sessionId,
-						'aria-label': mode === 'auto' ? 'AGY 领航（全自动）' : mode === 'confirm' ? 'AGY 领航（规划后确认）' : 'AGY 领航（关闭）',
+						'aria-label': btnLabel,
 						'aria-pressed': mode !== 'off',
 						onClick: onPrimaryClick,
 						onContextMenu,
 					},
 					h('span', { className: 'dsh-ap_dot', 'aria-hidden': 'true' }),
-					h('span', null, 'AGY 领航'),
-					mode === 'auto' && h('span', { className: 'dsh-ap_bolt', 'aria-hidden': 'true' }, '⚡'),
+					h('span', null, btnLabel),
 				),
 				hoverOpen &&
 					h(PilotPopover, {
 						anchorRect,
 						mode,
 						activeRun,
+						liveActivity: live,
 						usage,
 						usageLoading,
 						modelsData,
@@ -931,6 +1179,12 @@ window.__ModuleLoader__.load({
 					ctx.slots.register(
 						{ name: 'conversation.input.right', id: 'agy-pilot', order: 45, locale: NS },
 						AgyPilotControl,
+					),
+				);
+				ctx.slots.inject('conversation.composer.dock', () =>
+					ctx.slots.register(
+						{ name: 'conversation.composer.dock', id: 'agy-pilot-dock', order: 10, locale: NS },
+						AgyProgressDock,
 					),
 				);
 			},
