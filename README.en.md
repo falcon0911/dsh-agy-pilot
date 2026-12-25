@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>Google Antigravity (<code>agy</code>) Lead Architect &amp; Auditor × DeepSeek Harness (<code>dsh</code>) Concurrent Agent Swarm</b><br />
-  <sub>Intent Interview (<code>/grill-me</code>) · Read-Only Planning · Concurrent DSH Swarm · Independent Audit &amp; Rework Loop · Live Model/Effort/Quota Popover</sub>
+  <sub>Intent Interview (<code>/grill-me</code>) · Read-Only Planning · Concurrent DSH Swarm · Top-Down SVG DAG Command Tab · Native Fleet Projection · Independent Audit Loop</sub>
 </p>
 
 <p align="center">
@@ -72,8 +72,17 @@ Mounted in DSH Web's `conversation.input.right` and `conversation.composer.dock`
   - **Intent Preprocessing Selector**: switch between **`Grill`** (default), **`Boost`**, and **`Direct`**, plus toggle the grill engine between **`AGY`** (best quality, seamless `--resume`) and **`DSH`** (saves AGY quota);
   - **Live 5-Hour & Weekly Quota Bars**: backed by `agy usage --json` (60s TTL cache + background warm-up + in-flight deduplication), displaying color-coded remaining percentages, countdowns, reset timestamps, and automatic highlighting of the active model's quota group.
 
-### 2. Security & Reliability by Design
-- **Strict Shared-Channel Authentication**: all HTTP endpoints (`/api/agy-pilot/state`, `/mode`, `/usage`, `/models`) register exclusively through DSH's `ctx.connection.fetch` — inheriting Harness authentication and Host/Origin checks with **zero loopback auth bypass** (unauthenticated calls return `HTTP 401`).
+### 2. Top-Down War-Room SVG DAG Command Tab & Native Fleet Projection (New in v0.6.x)
+Full top-down visibility across AGY and your DSH agent swarm with zero patches to DSH core or `@local/dsh-context`:
+- **Dedicated `Pilot Command` (`领航全景`) Tab (`conversation.view`)**: renders a compact single-screen 3-tier War-Room topology:
+  - **Tier 0 AGY Apex Commander (`98px`)**: displays active model/effort, collapsible one-line summary, and a 4-stage horizontal pipeline (`① Grill` / `② Plan` / `③ Gate` / `④ Audit`) with direct trajectory jump buttons;
+  - **Tier 1 DSH Lead Coordinator**: shows real tokens, cost, duration, step count, context pressure bar, and live swarm count;
+  - **Tier 2 Centered Wave 1..N Dependency DAG**: applies transitive edge reduction to `depends_on` and renders color-coded cubic Bezier curves; **hovering any task card highlights its full upstream/downstream causal chain** while dimming unrelated nodes; every card surfaces real tokens, cost, duration, steps, context fill bar, and owned files, and clicks straight into the child session;
+  - **Closed-Loop Audit Feedback Arc**: sweeps up the right margin from the final wave straight back into Tier 0 `④ Audit`, while the top bar aggregates total swarm tokens, cost, steps, and live 5h/weekly AGY quotas.
+- **Native Fleet Shadow Subagent Projection (Zero Extra DeepSeek Billing)**: `agy_grill`, `agy_plan`, and `agy_audit` automatically persist durable DSH shadow subagent sessions (`origin: "subagent"`, `provider: "antigravity"`), so AGY appears natively in DSH's Fleet / Agent Network with live running pulse, authentic durations, full read-only tool transcripts, and one-click idempotent historical backfill (`POST /api/agy-pilot/sync-fleet`).
+
+### 3. Security & Reliability by Design
+- **Strict Shared-Channel Authentication**: all HTTP endpoints (`/api/agy-pilot/state`, `/mode`, `/usage`, `/models`, `/overview`, `/sync-fleet`) register exclusively through DSH's `ctx.connection.fetch` — inheriting Harness authentication and Host/Origin checks with **zero loopback auth bypass** (unauthenticated calls return `HTTP 401`).
 - **Hard Read-Only Sandboxing for AGY**: every `agy -p` call passes a temporary `--settings` permission policy that allows read-only inspection while explicitly denying `write_file(<cwd>/**)` and mutating git/filesystem commands.
 - **SSH Auth Resilience**: strips `SSH_CONNECTION`, `SSH_CLIENT`, and `SSH_TTY` from `agy` subprocess environments so macOS Keychain OAuth stays reliable even when DSH or tests run over SSH.
 - **Atomic Persistence**: session modes, model preferences, grill transcripts, and run state are written atomically with `0600` permissions under `$DSH_HOME/agy-pilot/`.
@@ -212,15 +221,16 @@ Most preferences can be toggled live from the hover popover. Profile-level defau
 ```text
 dsh-agy-pilot/
 ├── index.js                # Cordis host entry point & Config schema
-├── client.js               # DSH Web composer toggle & hover control/quota popover
+├── client.js               # DSH Web composer toggle, live progress dock, popover & Pilot Command SVG DAG tab
 ├── cordis.patch.yml        # Bundle auto-registration patch
 ├── lib/
 │   ├── host-core.mjs       # Tools, slash commands, prompt guardrails, authenticated HTTP routes
+│   ├── shadow-session.mjs  # Shadow subagent session projector (native Fleet integration & historical backfill)
 │   ├── agy-runner.mjs      # agy CLI wrapper (stream-json / usage / models / read-only settings)
 │   ├── schemas.mjs         # JSON Schemas, DAG conflict separation, Markdown renderers
 │   ├── git-worktree.mjs    # Git repo track classifier, outer task worktree & diff collector
 │   └── state-store.mjs     # 0600 atomic persistence (modes, prefs, grills, runs)
-└── tests/                  # Zero-dependency unit tests using Node's built-in node:test
+└── tests/                  # Zero-dependency unit tests using Node's built-in node:test (18 tests)
 ```
 
 Run syntax checks and unit tests:

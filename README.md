@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>Google Antigravity (<code>agy</code>) 架构师领航 × DeepSeek Harness (<code>dsh</code>) 并发蜂群编排插件</b><br />
-  <sub>Intent Interview (<code>/grill-me</code>) · Read-Only Planning · Concurrent DSH Swarm · Independent Audit & Rework Loop · Live Model/Effort/Quota Popover</sub>
+  <sub>Intent Interview (<code>/grill-me</code>) · Read-Only Planning · Concurrent DSH Swarm · Top-Down SVG DAG Command Tab · Native Fleet Projection · Independent Audit Loop</sub>
 </p>
 
 <p align="center">
@@ -71,8 +71,17 @@
   - **意图预处理切换**：一键切换 **`拷问 Grill`**（默认） / **`深思 Boost`** / **`直出`**，拷问模式支持切换 **`AGY（同规划模）`** 或 **`DSH（省额度）`**；
   - **实时 5 小时 & 周额度监控**：调用 `agy usage --json`（60s TTL 缓存 + 后台预热 + 并发去重），以绿/橙/红进度条展示剩余百分比、倒计时与北京时间（CST）重置时刻，并自动高亮当前模型对应的额度组。
 
-### 2. 安全与工程护栏
-- **严格同源鉴权**：所有 Web API（`/api/agy-pilot/state`、`/mode`、`/usage`、`/models`）均注册在 DSH 原生 `ctx.connection.fetch` 共享连接通道上，**零 `isLoopbackRequest` 免鉴权绕过**，未鉴权请求一律 `HTTP 401`。
+### 2. 顶层「领航全景」SVG DAG 战情室 & 原生「编队」自动入编（v0.6.x 新增）
+彻底打通 AGY 与 DSH 蜂群的全景可视闭环，无需修改任何 DSH 核心或 `@local/dsh-context` 代码：
+- **独立「领航全景」Tab（`conversation.view`）**：以三层自顶向下战情室拓扑实时俯视全局：
+  - **Tier 0 顶层领航官（AGY）**：紧凑 `98px` 指挥栏，呈现模型与思考强度、一行摘要（可展开全文）及 4 段流水线（`① 拷问` / `② 拆解` / `③ 闸门` / `④ 终审`）+ 轨迹直跳按钮；
+  - **Tier 1 DSH 主控**：展示主控真实 Token、`¥` 费用、耗时、步数、上下文进度条与在编蜂群规模；
+  - **Tier 2 Wave 1..N 居中依赖 DAG**：自动对 `depends_on` 做传递归约（Transitive Reduction），用彩色三次贝塞尔曲线连接真实上下游；支持**悬停任意任务卡片高亮完整上下游因果链**并淡化无关节点；每张子任务卡直接展示真实 Token、`¥`、耗时、步数、上下文条与文件所有权，点击即钻取子会话；
+  - **右侧闭环终审回流弧**：从末波右侧带箭头回流至顶层 `④ 终审`，直观呈现「规划 → 主控 → 蜂群 → 终审」完整闭环；顶栏同步汇总 `总计 Token · ¥ · 步数` 与 5h/周配额。
+- **影子子代理自动入编原生「编队」（零额外 DeepSeek 消耗）**：`agy_grill`、`agy_plan`、`agy_audit` 执行时自动向 DSH 持久化标准影子子会话（`origin: "subagent"`、`provider: "antigravity"`），实时在原生「编队 → Agent 网络」亮起运行脉冲、保留真实耗时与只读工具步骤轨迹，支持点击钻取完整对话与旧任务一键幂等补录（`POST /api/agy-pilot/sync-fleet`）。
+
+### 3. 安全与工程护栏
+- **严格同源鉴权**：所有 Web API（`/api/agy-pilot/state`、`/mode`、`/usage`、`/models`、`/overview`、`/sync-fleet`）均注册在 DSH 原生 `ctx.connection.fetch` 共享连接通道上，**零 `isLoopbackRequest` 免鉴权绕过**，未鉴权请求一律 `HTTP 401`。
 - **只读规划与审计硬约束**：每次调用 `agy -p` 自动生成临时 `--settings` 权限文件，显式允许只读探查，同时**硬拒绝**对目标工作区的写入（`write_file(<cwd>/**)`）及变更类 git/fs 命令。
 - **SSH 环境防掉登**：调用 `agy` 子进程时自动剥离 `SSH_CONNECTION / SSH_CLIENT / SSH_TTY`，避免 macOS 下经 SSH 启动时无法读取 Keychain OAuth 凭据。
 - **原子落盘**：会话模式、模型偏好与任务运行记录均以 `0600` 权限原子写入 `$DSH_HOME/agy-pilot/`，不落盘任何明文密钥。
@@ -211,15 +220,16 @@ pnpm install --ignore-scripts
 ```text
 dsh-agy-pilot/
 ├── index.js                # Cordis 宿主入口与 Config Schema
-├── client.js               # DSH Web 按钮与悬停模型/强度/额度浮层
+├── client.js               # DSH Web 按钮、实时进度条、悬停控制浮层与「领航全景」SVG DAG Tab
 ├── cordis.patch.yml        # Bundle 自动挂载配置
 ├── lib/
 │   ├── host-core.mjs       # 工具、斜杠命令、系统提示词与鉴权 HTTP 路由核心
+│   ├── shadow-session.mjs  # AGY 影子子会话投影器（零额外费用入编原生「编队」与历史回填）
 │   ├── agy-runner.mjs      # agy CLI 子进程封装（stream-json / usage / models / 只读权限）
 │   ├── schemas.mjs         # JSON Schema 契约、DAG 冲突分离与 Markdown 渲染
 │   ├── git-worktree.mjs    # 双轨 Git 识别、外层任务 Worktree 与 Diff 采集
 │   └── state-store.mjs     # 0600 原子持久化（会话模式 / 偏好 / 任务与拷问记录）
-└── tests/                  # 基于 Node 原生 node:test 的单元测试套件
+└── tests/                  # 基于 Node 原生 node:test 的单元测试套件（18 项测试）
 ```
 
 运行语法检查与单元测试（零外部依赖）：
