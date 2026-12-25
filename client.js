@@ -1,5 +1,5 @@
 /**
- * dsh-agy-pilot — Browser half v0.6.3.
+ * dsh-agy-pilot — Browser half v0.5.0.
  *
  * - Compact self-explanatory rounded-rectangle button in `conversation.input.right`:
  *   `AGY 领航 · 关` / `AGY 领航 · 确认` / `AGY 领航 · 全自动⚡` (and live elapsed
@@ -250,6 +250,7 @@ window.__ModuleLoader__.load({
 			'border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.22));border-left-width:3px;background:var(--dsw-alias-bg-layer-1,#ffffff);',
 			'color:var(--dsw-alias-label-primary,inherit);pointer-events:none;font-variant-numeric:tabular-nums}',
 			'.dsh-ap_waveRailSub{font-size:9px;font-weight:600;color:var(--dsw-alias-label-secondary,#64748b)}',
+			'.dsh-ap_waveRail[data-sub="true"]{left:12px;width:36px;padding:3px 2px;font-size:9px;border-style:dashed;border-left-style:solid;opacity:.92}',
 
 			/* Tier 0: Compact Apex AGY Commander Node (absolute positioned on canvas) */
 			'.dsh-ap_apexNode{position:absolute;z-index:2;box-sizing:border-box;padding:9px 12px;border-radius:12px;',
@@ -304,9 +305,25 @@ window.__ModuleLoader__.load({
 			'.dsh-ap_dagNode[data-lit="true"]{box-shadow:0 0 0 2px rgba(59,130,246,.32),0 6px 16px rgba(37,99,235,.14)}',
 			'.dsh-ap_dagNode[data-status="running"]{box-shadow:0 0 0 2px rgba(59,130,246,.35)}',
 			'.dsh-ap_dagHead{display:flex;align-items:center;justify-content:space-between;gap:5px;min-width:0}',
+			'.dsh-ap_dagHeadRight{display:flex;align-items:center;gap:4px;flex:0 0 auto}',
 			'.dsh-ap_dagIdWrap{display:flex;align-items:center;gap:5px;min-width:0}',
 			'.dsh-ap_dagId{font-size:10px;font-weight:800;padding:1px 5px;border-radius:4px;white-space:nowrap;flex:0 0 auto}',
 			'.dsh-ap_dagAgent{font-size:11px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary,inherit)}',
+			'.dsh-ap_subToggle{display:inline-flex;align-items:center;gap:2px;padding:0 5px;height:16px;border-radius:999px;',
+			'border:1px solid rgba(96,165,250,.55);background:rgba(59,130,246,.16);color:#60a5fa;',
+			'font:inherit;font-size:9.5px;font-weight:700;line-height:1;cursor:pointer;white-space:nowrap;transition:all 120ms ease}',
+			'.dsh-ap_subToggle:hover{filter:brightness(1.15);box-shadow:0 0 0 1px currentColor}',
+			'.dsh-ap_subToggle[data-running="true"]{border-color:rgba(96,165,250,.75);background:rgba(59,130,246,.24);color:#60a5fa}',
+			'.dsh-ap_subNode{position:absolute;z-index:2;box-sizing:border-box;padding:6px 8px 5px;border-radius:9px;',
+			'border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.22));border-left-width:3px;',
+			'background:var(--dsw-alias-bg-layer-1,#ffffff);box-shadow:0 2px 7px rgba(15,23,42,.04);',
+			'display:flex;flex-direction:column;justify-content:space-between;gap:2px;text-align:left;cursor:pointer;',
+			'transition:opacity 150ms ease,transform 120ms ease,box-shadow 150ms ease}',
+			'.dsh-ap_subNode:hover{z-index:4;transform:translateY(-2px);box-shadow:0 5px 14px rgba(37,99,235,.14)}',
+			'.dsh-ap_subNode[data-dim="true"]{opacity:.34}',
+			'.dsh-ap_subNode[data-lit="true"]{box-shadow:0 0 0 2px rgba(59,130,246,.32),0 5px 14px rgba(37,99,235,.14)}',
+			'.dsh-ap_subNode[data-status="running"]{box-shadow:0 0 0 2px rgba(59,130,246,.35)}',
+			'.dsh-ap_subTag{font-size:9px;font-weight:800;padding:1px 4px;border-radius:4px;white-space:nowrap;flex:0 0 auto}',
 			'.dsh-ap_statusDot{width:6px;height:6px;border-radius:999px;display:inline-block;background:#94a3b8;flex:0 0 auto}',
 			'.dsh-ap_statusDot[data-s="running"]{background:#3b82f6;animation:dsh-ap-pulse 1.1s ease-in-out infinite}',
 			'.dsh-ap_statusDot[data-s="done"]{background:#10b981}',
@@ -1450,7 +1467,7 @@ window.__ModuleLoader__.load({
 			return total;
 		}
 
-		function extractSessionMetrics(summary, isRoot = false, headOverride = null) {
+		function extractSessionMetrics(summary, isRoot = false, headOverride = null, descMeta = null) {
 			if (!summary || typeof summary !== 'object') {
 				return { tokens: 0, costUsd: null, durationMs: null, steps: null, ctxPct: null };
 			}
@@ -1486,7 +1503,7 @@ window.__ModuleLoader__.load({
 						? tl.requests.length
 						: null;
 
-			// 3. Duration ms
+			// 3. Duration ms (prefer subagentTiming settledMs from client or server-hydrated descendantMeta)
 			let subagentMs = null;
 			const st = pv.subagentTiming;
 			if (st && typeof st === 'object') {
@@ -1496,6 +1513,9 @@ window.__ModuleLoader__.load({
 						? Math.max(0, st.active.through - st.active.since)
 						: 0;
 				if (settled + activeSpan > 0) subagentMs = settled + activeSpan;
+			}
+			if (subagentMs === null && Number.isFinite(descMeta?.durationMs) && descMeta.durationMs > 0) {
+				subagentMs = descMeta.durationMs;
 			}
 			const wallMs = typeof tl?.timing?.wallMs === 'number' && tl.timing.wallMs > 0 ? tl.timing.wallMs : null;
 			const durationMs = isRoot ? (wallMs ?? subagentMs) : (subagentMs ?? wallMs);
@@ -1605,11 +1625,22 @@ window.__ModuleLoader__.load({
 			return set;
 		}
 
-		function computeCommandGraphLayout({ canvasW, sortedWaves, unmatchedWorkers, hasAuditLoop }) {
+		function buildSubEdgePath(parentPos, subPos) {
+			const x1 = parentPos.cx;
+			const y1 = parentPos.y + parentPos.h;
+			const x2 = subPos.cx;
+			const y2 = subPos.y;
+			const midY = Math.round(y1 + (y2 - y1) * 0.52);
+			return `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`;
+		}
+
+		function computeCommandGraphLayout({ canvasW, sortedWaves, unmatchedWorkers, hasAuditLoop, expandedSubsByNodeId }) {
+			const subsMap = expandedSubsByNodeId instanceof Map ? expandedSubsByNodeId : new Map();
 			const hasExtraDispatch = sortedWaves.length > 0 && unmatchedWorkers.length > 0;
-			const railW = hasExtraDispatch ? 62 : 48;
+			const railW = hasExtraDispatch ? 62 : 52;
 			const loopW = hasAuditLoop ? 54 : 14;
 			const gapX = 18;
+			const subGapX = 14;
 			const maxPerRow = 6;
 
 			// Build unified wave rows (planned waves + optional appended/rework workers wave)
@@ -1640,10 +1671,15 @@ window.__ModuleLoader__.load({
 				});
 			}
 
-			// Allow wide concurrent waves (5-6 agents side-by-side) to expand naturally on the zoomable canvas
-			const widestRow = Math.max(1, ...waveGroups.map((g) => Math.min(maxPerRow, g.items.length)));
-			const minWideInner = widestRow >= 5 ? widestRow * 208 + (widestRow - 1) * gapX + 24 : 640;
-			const graphW = Math.max(Math.min(1120, Math.max(760, canvasW)), minWideInner + railW + loopW);
+			// Allow wide concurrent waves (or wide grandchild fan-out rows) to expand naturally on the zoomable canvas
+			const subRowWidths = waveGroups.map((g) => {
+				let total = 0;
+				for (const it of g.items) total += (subsMap.get(it.id) || []).length;
+				return Math.min(maxPerRow, total);
+			});
+			const widestRow = Math.max(1, ...waveGroups.map((g) => Math.min(maxPerRow, g.items.length)), ...subRowWidths);
+			const minWideInner = widestRow >= 5 ? widestRow * 204 + (widestRow - 1) * gapX + 24 : 640;
+			const graphW = Math.max(Math.min(1140, Math.max(760, canvasW)), minWideInner + railW + loopW);
 			const innerLeft = railW;
 			const innerW = Math.max(640, graphW - railW - loopW);
 			const cx = Math.round(innerLeft + innerW / 2);
@@ -1660,10 +1696,14 @@ window.__ModuleLoader__.load({
 
 			const gap12 = 34;
 			const cardH = 90;
+			const subCardH = 74;
 			const rowGapY = 34;
 			const subRowGapY = 14;
+			const subBranchGapY = 26;
 
 			const nodePos = new Map();
+			const subNodePos = new Map();
+			const subEdges = [];
 			const waveRails = [];
 			let cursorY = lead.y + lead.h + gap12;
 
@@ -1709,8 +1749,91 @@ window.__ModuleLoader__.load({
 					color: grp.color,
 					count: grp.items.length,
 					items: grp.items,
+					isSub: false,
 					y: Math.round((grpStartY + grpEndY) / 2 - 20),
 				});
+
+				// Lay out expanded depth-2+ grandchildren for parents in this Wave, ordered by parent X (zero crossings)
+				const parentsWithSubs = grp.items
+					.map((it) => ({ item: it, pos: nodePos.get(it.id), subs: subsMap.get(it.id) || [] }))
+					.filter((p) => p.pos && p.subs.length > 0)
+					.sort((a, b) => a.pos.x - b.pos.x);
+
+				if (parentsWithSubs.length > 0) {
+					const orderedSubs = [];
+					for (const p of parentsWithSubs) {
+						for (const sub of p.subs) {
+							orderedSubs.push({ sub, parentPos: p.pos });
+						}
+					}
+
+					cursorY += subBranchGapY;
+					const subStartY = cursorY;
+					const subChunks = [];
+					for (let i = 0; i < orderedSubs.length; i += maxPerRow) {
+						subChunks.push(orderedSubs.slice(i, i + maxPerRow));
+					}
+
+					const singleParent = parentsWithSubs.length === 1 ? parentsWithSubs[0] : null;
+					for (let si = 0; si < subChunks.length; si++) {
+						const rowSubs = subChunks[si];
+						const count = rowSubs.length;
+						const idealSubW = count === 1 ? 214 : count === 2 ? 204 : count === 3 ? 196 : 186;
+						const subW = Math.max(154, Math.min(idealSubW, Math.floor((innerW - subGapX * (count - 1)) / count)));
+						const rowTotalW = count * subW + (count - 1) * subGapX;
+						const anchorCx = singleParent ? singleParent.pos.cx : cx;
+						const startX = Math.round(
+							Math.max(innerLeft, Math.min(innerLeft + innerW - rowTotalW, anchorCx - rowTotalW / 2)),
+						);
+
+						for (let j = 0; j < count; j++) {
+							const { sub, parentPos } = rowSubs[j];
+							const x = startX + j * (subW + subGapX);
+							const sPos = {
+								id: sub.id,
+								parentNodeId: parentPos.id,
+								x,
+								y: cursorY,
+								w: subW,
+								h: subCardH,
+								cx: Math.round(x + subW / 2),
+								cy: Math.round(cursorY + subCardH / 2),
+								color: grp.color,
+								sub,
+							};
+							subNodePos.set(sub.id, sPos);
+							subEdges.push({
+								id: `${parentPos.id}->${sub.id}`,
+								parentNodeId: parentPos.id,
+								subId: sub.id,
+								pathD: buildSubEdgePath(parentPos, sPos),
+								targetX: sPos.cx,
+								targetY: sPos.y,
+								sourceX: parentPos.cx,
+								sourceY: parentPos.y + parentPos.h,
+								color: grp.color,
+								running: Boolean(sub.summary?.running),
+							});
+						}
+						cursorY += subCardH + (si < subChunks.length - 1 ? 12 : 0);
+					}
+
+					const subEndY = cursorY;
+					const subDoneCount = orderedSubs.filter((x) => !x.sub.summary?.running).length;
+					const subRailLabel = singleParent ? `↳ ${singleParent.item.kind === 'task' ? singleParent.item.id : '孙'}` : '↳ 孙';
+					waveRails.push({
+						key: `${grp.key}-sub`,
+						label: subRailLabel,
+						waveNum: grp.waveNum,
+						color: grp.color,
+						count: orderedSubs.length,
+						doneCount: subDoneCount,
+						items: [],
+						isSub: true,
+						y: Math.round((subStartY + subEndY) / 2 - 18),
+					});
+				}
+
 				cursorY += rowGapY;
 			}
 
@@ -1721,7 +1844,7 @@ window.__ModuleLoader__.load({
 			let auditArc = null;
 			if (hasAuditLoop) {
 				const laneX = graphW - 22;
-				const startY = waveGroups.length > 0 ? contentBottomY - Math.round(cardH / 2) : lead.y + Math.round(lead.h / 2);
+				let startY = waveGroups.length > 0 ? contentBottomY - Math.round(cardH / 2) : lead.y + Math.round(lead.h / 2);
 				const lastWave = waveGroups[waveGroups.length - 1];
 				let startX = lead.x + lead.w;
 				if (lastWave && lastWave.items.length > 0) {
@@ -1731,6 +1854,7 @@ window.__ModuleLoader__.load({
 						.reduce((best, cur) => (cur.x + cur.w > best.x + best.w ? cur : best));
 					if (rightmost) {
 						startX = rightmost.x + rightmost.w;
+						startY = rightmost.cy;
 					}
 				}
 				const targetX = apex.x + apex.w + 4;
@@ -1792,6 +1916,8 @@ window.__ModuleLoader__.load({
 				apex,
 				lead,
 				nodePos,
+				subNodePos,
+				subEdges,
 				waveRails,
 				waveGroups,
 				auditArc,
@@ -1854,6 +1980,8 @@ window.__ModuleLoader__.load({
 			const [showGrillDetails, setShowGrillDetails] = useState(false);
 			const [showAuditDetails, setShowAuditDetails] = useState(false);
 			const [hoveredTaskId, setHoveredTaskId] = useState(null);
+			const [hoveredSubId, setHoveredSubId] = useState(null);
+			const [expandedOverrides, setExpandedOverrides] = useState(() => ({}));
 			const [workerHeads, setWorkerHeads] = useState({});
 			const [livePollTick, setLivePollTick] = useState(0);
 			const [nowMs, setNowMs] = useState(() => Date.now());
@@ -1879,6 +2007,7 @@ window.__ModuleLoader__.load({
 			const dragRef = useRef(null);
 			const suppressClickUntilRef = useRef(0);
 			const autoFitKeyRef = useRef('');
+			const probedWorkersRef = useRef(new Set());
 			const mountedRef = useRef(true);
 
 			// Measure outer width and true browser viewport height so normal stage clears floating bottom composer
@@ -2047,7 +2176,7 @@ window.__ModuleLoader__.load({
 
 			const handleViewportPointerDown = useCallback((e) => {
 				if (e.button !== 0) return;
-				if (e.target?.closest?.('.dsh-ap_hud, .dsh-ap_miniBtn, .dsh-ap_fsHeader')) return;
+				if (e.target?.closest?.('.dsh-ap_hud, .dsh-ap_miniBtn, .dsh-ap_subToggle, .dsh-ap_fsHeader')) return;
 				dragRef.current = {
 					startX: e.clientX,
 					startY: e.clientY,
@@ -2059,7 +2188,7 @@ window.__ModuleLoader__.load({
 
 			const handleViewportDoubleClick = useCallback(
 				(e) => {
-					if (e.target?.closest?.('.dsh-ap_hud, .dsh-ap_dagNode, .dsh-ap_apexNode, .dsh-ap_leadNode, button')) return;
+					if (e.target?.closest?.('.dsh-ap_hud, .dsh-ap_dagNode, .dsh-ap_subNode, .dsh-ap_apexNode, .dsh-ap_leadNode, button')) return;
 					const cur = viewRef.current;
 					const vpEl = viewportRef.current;
 					const vpW = vpEl?.clientWidth || stageSizeRef.current.w;
@@ -2105,12 +2234,13 @@ window.__ModuleLoader__.load({
 				return undefined;
 			}, [hostCtx, sessionId]);
 
-			const fetchOverview = useCallback(async (runIdOverride = '') => {
+			const fetchOverview = useCallback(async (runIdOverride = '', force = false) => {
 				if (!sessionId) return;
 				try {
 					const qs = new URLSearchParams({ sessionId });
 					const targetRunId = runIdOverride || selectedRunId;
 					if (targetRunId) qs.set('runId', targetRunId);
+					if (force) qs.set('force', '1');
 					const res = await fetch(`${OVERVIEW_PATH}?${qs.toString()}`, {
 						method: 'GET',
 						credentials: 'same-origin',
@@ -2148,6 +2278,9 @@ window.__ModuleLoader__.load({
 				setLoading(true);
 				setSelectedRunId('');
 				setHoveredTaskId(null);
+				setHoveredSubId(null);
+				setExpandedOverrides({});
+				probedWorkersRef.current = new Set();
 				fetchOverview('');
 				fetchQuota(false);
 				let tickCount = 0;
@@ -2225,28 +2358,102 @@ window.__ModuleLoader__.load({
 				}
 			}, [sessionId, syncing, overview?.run?.runId, selectedRunId, hostCtx]);
 
-			// Collect current root session & direct child DSH subagents from sessions.list
-			const byId = sessionsSnap?.byId && typeof sessionsSnap.byId === 'object' ? sessionsSnap.byId : {};
+			// Collect current root session & full descendant tree (depth 1 + depth 2+ grandchildren)
+			// Merge server-hydrated overview.descendantMeta so cold depth-2+ grandchildren always get exact names, labels, order & durations
+			const rawById = sessionsSnap?.byId && typeof sessionsSnap.byId === 'object' ? sessionsSnap.byId : {};
+			const serverDescMeta =
+				overview?.descendantMeta && typeof overview.descendantMeta === 'object' ? overview.descendantMeta : {};
+			const byId = { ...rawById };
+			for (const [cid, dm] of Object.entries(serverDescMeta)) {
+				if (!cid || !dm || typeof dm !== 'object') continue;
+				if (!byId[cid]) {
+					byId[cid] = {
+						id: cid,
+						parentId: dm.parentId || '',
+						origin: 'subagent',
+						running: Boolean(dm.running),
+						displayTitle: dm.label || dm.name || cid,
+						title: dm.label || dm.name || cid,
+						createdAt: dm.createdAt || 0,
+						updatedAt: dm.createdAt || 0,
+					};
+				}
+			}
 			const currentSummary = byId[sessionId] || null;
 			const isSubagentView = currentSummary?.origin === 'subagent' && Boolean(currentSummary?.parentId);
+
+			// Walk parentId chain up to the true top-level root session (handles depth-2+ grandchild views)
+			let rootAncestorId = currentSummary?.parentId || '';
+			if (isSubagentView && rootAncestorId) {
+				const seenAnc = new Set([sessionId]);
+				let curAnc = rootAncestorId;
+				while (curAnc && !seenAnc.has(curAnc)) {
+					seenAnc.add(curAnc);
+					const ancSummary = byId[curAnc];
+					if (ancSummary?.origin === 'subagent' && ancSummary.parentId) {
+						curAnc = ancSummary.parentId;
+					} else {
+						break;
+					}
+				}
+				rootAncestorId = curAnc;
+			}
 
 			const run = overview?.run || null;
 			const grill = overview?.grill || null;
 			const recentRuns = Array.isArray(overview?.recentRuns) ? overview.recentRuns : [];
 			const fleetBridge = overview?.fleetBridge || { available: false, unsyncedCount: 0, syncedCount: 0 };
 
-			// Build child short-name and label lookup from parent subagentCatalog projection
+			// Build child short-name, label, and catalog-order lookup across server descendantMeta + client projections
 			const catalogNameById = new Map();
 			const catalogLabelById = new Map();
-			const rawCatalog = currentSummary?.projectionValues?.subagentCatalog;
-			if (Array.isArray(rawCatalog)) {
-				for (const item of rawCatalog) {
+			const catalogOrderByParent = new Map();
+			for (const [cid, dm] of Object.entries(serverDescMeta)) {
+				if (!cid || !dm || typeof dm !== 'object') continue;
+				if (typeof dm.name === 'string' && dm.name) catalogNameById.set(cid, dm.name);
+				if (typeof dm.label === 'string' && dm.label) catalogLabelById.set(cid, dm.label);
+				if (typeof dm.parentId === 'string' && dm.parentId && Number.isFinite(dm.order)) {
+					if (!catalogOrderByParent.has(dm.parentId)) catalogOrderByParent.set(dm.parentId, new Map());
+					catalogOrderByParent.get(dm.parentId).set(cid, dm.order);
+				}
+			}
+			const ingestCatalog = (summary) => {
+				if (!summary || !summary.id) return;
+				const rawCatalog = summary?.projectionValues?.subagentCatalog;
+				if (!Array.isArray(rawCatalog)) return;
+				const orderMap = catalogOrderByParent.get(summary.id) || new Map();
+				rawCatalog.forEach((item, idx) => {
 					if (item && typeof item.id === 'string') {
+						if (!orderMap.has(item.id)) orderMap.set(item.id, idx);
 						if (typeof item.name === 'string' && item.name) catalogNameById.set(item.id, item.name);
 						if (typeof item.label === 'string' && item.label) catalogLabelById.set(item.id, item.label);
 					}
-				}
+				});
+				if (orderMap.size > 0) catalogOrderByParent.set(summary.id, orderMap);
+			};
+			ingestCatalog(currentSummary);
+
+			const childrenByParentId = new Map();
+			for (const s of Object.values(byId)) {
+				if (!s || !s.id || !s.parentId || s.parentId === s.id) continue;
+				if (!childrenByParentId.has(s.parentId)) childrenByParentId.set(s.parentId, []);
+				childrenByParentId.get(s.parentId).push(s);
 			}
+			const sortChildrenOf = (parentId, list) => {
+				const ord = catalogOrderByParent.get(parentId);
+				return [...list].sort((a, b) => {
+					if (ord) {
+						const ia = ord.get(a.id);
+						const ib = ord.get(b.id);
+						if (ia !== undefined || ib !== undefined) {
+							if (ia === undefined) return 1;
+							if (ib === undefined) return -1;
+							return ia - ib;
+						}
+					}
+					return (a.createdAt || a.updatedAt || 0) - (b.createdAt || b.updatedAt || 0);
+				});
+			};
 
 			const knownShadowIds = new Set();
 			if (grill?.shadowSessionId) knownShadowIds.add(grill.shadowSessionId);
@@ -2254,25 +2461,86 @@ window.__ModuleLoader__.load({
 				if (sh?.id) knownShadowIds.add(sh.id);
 			}
 
-			const allChildren = Object.values(byId)
-				.filter((s) => s && s.id !== sessionId && s.parentId === sessionId)
-				.sort((a, b) => (a.createdAt || a.updatedAt || 0) - (b.createdAt || b.updatedAt || 0));
+			const allChildren = sortChildrenOf(sessionId, childrenByParentId.get(sessionId) || []);
 			const agyShadowsLive = allChildren.filter((s) => isAgyShadowSession(s, knownShadowIds));
 			const dshWorkers = allChildren.filter((s) => !isAgyShadowSession(s, knownShadowIds));
 
-			// Optionally hydrate rich lead + worker metrics (tokens, ¥ cost, steps, duration, context %)
+			// Recursive BFS from each depth-1 worker to collect all depth >= 2 grandchildren
+			const allDescendants = [];
+			const descendantsByWorkerId = new Map();
+			const visitedDesc = new Set([sessionId, ...allChildren.map((c) => c.id)]);
+			for (const w of dshWorkers) {
+				ingestCatalog(w);
+				const list = [];
+				const queue = sortChildrenOf(w.id, childrenByParentId.get(w.id) || []).map((c) => ({
+					summary: c,
+					depth: 2,
+					directParentId: w.id,
+				}));
+				while (queue.length > 0) {
+					const item = queue.shift();
+					const s = item.summary;
+					if (!s || !s.id || visitedDesc.has(s.id)) continue;
+					if (isAgyShadowSession(s, knownShadowIds)) continue;
+					visitedDesc.add(s.id);
+					ingestCatalog(s);
+					list.push(item);
+					allDescendants.push(item);
+					const deeper = sortChildrenOf(s.id, childrenByParentId.get(s.id) || []);
+					for (const d of deeper) {
+						queue.push({ summary: d, depth: item.depth + 1, directParentId: s.id });
+					}
+				}
+				if (list.length > 0) {
+					descendantsByWorkerId.set(w.id, list);
+				}
+			}
+
+			// Recursively hydrate depth-2 grandchild projections for depth-1 workers (once per idle worker + live for running/cataloged workers)
+			const workerProbeKey = dshWorkers
+				.map((w) => {
+					const catLen = Array.isArray(w.projectionValues?.subagentCatalog) ? w.projectionValues.subagentCatalog.length : 0;
+					return `${w.id}:${w.running ? 1 : 0}:${catLen}`;
+				})
+				.join(',');
+			useEffect(() => {
+				if (isSubagentView || dshWorkers.length === 0) return;
+				try {
+					const svc = hostCtx?.get?.('sessions');
+					if (typeof svc?.refreshSubagents !== 'function') return;
+					for (const w of dshWorkers) {
+						const hasCat = Array.isArray(w.projectionValues?.subagentCatalog) && w.projectionValues.subagentCatalog.length > 0;
+						const firstProbe = !probedWorkersRef.current.has(w.id);
+						if (firstProbe || w.running || hasCat) {
+							probedWorkersRef.current.add(w.id);
+							svc.refreshSubagents(w.id).catch(() => {});
+						}
+					}
+				} catch {
+					// Optional service
+				}
+			}, [hostCtx, isSubagentView, workerProbeKey, livePollTick]);
+
+			// Optionally hydrate rich lead + depth-1 + depth-2+ metrics (tokens, ¥ cost, steps, duration, context %)
 			// from @local/dsh-context's warm cache when installed (fails silently if absent).
 			const hasActiveExecution = Boolean(
 				currentSummary?.running ||
 					dshWorkers.some((w) => w.running) ||
+					allDescendants.some((d) => d.summary?.running) ||
 					run?.phase === 'executing' ||
 					run?.phase === 'needs_fix',
 			);
-			const metricsIdsKey = [sessionId, ...dshWorkers.map((w) => `${w.id}:${w.updatedAt || 0}:${w.running ? 1 : 0}`)].filter(Boolean).join(',');
+			const metricsIdsKey = [
+				sessionId,
+				...dshWorkers.map((w) => `${w.id}:${w.updatedAt || 0}:${w.running ? 1 : 0}`),
+				...allDescendants.map((d) => `${d.summary.id}:${d.summary.updatedAt || 0}:${d.summary.running ? 1 : 0}`),
+			]
+				.filter(Boolean)
+				.join(',');
 			const metricsLiveEpoch = hasActiveExecution ? livePollTick : 0;
 			useEffect(() => {
 				if (!metricsIdsKey) return undefined;
-				const ids = [sessionId, ...dshWorkers.map((w) => w.id)].filter(Boolean);
+				const ids = [sessionId, ...dshWorkers.map((w) => w.id), ...allDescendants.map((d) => d.summary.id)].filter(Boolean);
 				let cancelled = false;
 				(async () => {
 					try {
@@ -2345,7 +2613,7 @@ window.__ModuleLoader__.load({
 				auditors: (run?.shadowSessions || []).filter((s) => s.role === 'auditor'),
 			};
 
-			// Compute real aggregated metrics for Lead & entire DSH swarm
+			// Compute real aggregated metrics for Lead + depth-1 workers + depth-2+ grandchildren
 			const leadMetrics = extractSessionMetrics(currentSummary, true, workerHeads[sessionId] || null);
 			let swarmTokens = leadMetrics.tokens;
 			let swarmCostUsd = leadMetrics.costUsd ?? 0;
@@ -2354,7 +2622,7 @@ window.__ModuleLoader__.load({
 			let hasAnySteps = leadMetrics.steps !== null;
 			const workerMetricsById = new Map();
 			for (const w of dshWorkers) {
-				const m = extractSessionMetrics(w, false, workerHeads[w.id] || null);
+				const m = extractSessionMetrics(w, false, workerHeads[w.id] || null, serverDescMeta[w.id] || null);
 				workerMetricsById.set(w.id, m);
 				swarmTokens += m.tokens;
 				if (m.costUsd !== null) {
@@ -2366,13 +2634,98 @@ window.__ModuleLoader__.load({
 					hasAnySteps = true;
 				}
 			}
+			for (const d of allDescendants) {
+				const s = d.summary;
+				const m = extractSessionMetrics(s, false, workerHeads[s.id] || null, serverDescMeta[s.id] || null);
+				workerMetricsById.set(s.id, m);
+				swarmTokens += m.tokens;
+				if (m.costUsd !== null) {
+					swarmCostUsd += m.costUsd;
+					hasAnyCost = true;
+				}
+				if (m.steps !== null) {
+					swarmSteps += m.steps;
+					hasAnySteps = true;
+				}
+			}
 
-			const runningWorkersCount = dshWorkers.filter((w) => w.running).length;
+			const runningWorkersCount =
+				dshWorkers.filter((w) => w.running).length + allDescendants.filter((d) => d.summary?.running).length;
 			const phaseMeta = phaseBadgeMeta(run?.phase, liveActivity?.kind);
 			const geminiGroup =
 				(Array.isArray(usage?.groups) ? usage.groups : []).find((g) => /gemini/i.test(g.name || '')) ||
 				usage?.groups?.[0] ||
 				null;
+
+			// Map depth-2+ grandchildren to their parent layout node IDs (T1..TN or EXTRA-i) with auto-expand when total <= 8
+			const defaultSubsExpanded = allDescendants.length <= 8;
+			const isParentExpanded = (nodeId) =>
+				Object.prototype.hasOwnProperty.call(expandedOverrides, nodeId)
+					? Boolean(expandedOverrides[nodeId])
+					: defaultSubsExpanded;
+			const toggleParentExpanded = useCallback(
+				(nodeId) => {
+					setExpandedOverrides((prev) => {
+						const cur = Object.prototype.hasOwnProperty.call(prev, nodeId) ? Boolean(prev[nodeId]) : defaultSubsExpanded;
+						return { ...prev, [nodeId]: !cur };
+					});
+				},
+				[defaultSubsExpanded],
+			);
+
+			const totalSubsByNodeId = new Map();
+			const expandedSubsByNodeId = new Map();
+			const buildSubItems = (workerId, parentNodeId) => {
+				const rawList = descendantsByWorkerId.get(workerId);
+				if (!rawList || rawList.length === 0) return [];
+				return rawList.map((entry, idx) => {
+					const s = entry.summary;
+					const shortName =
+						catalogNameById.get(s.id) ||
+						s.projectionValues?.subagent?.name ||
+						s.projections?.subagent?.name ||
+						`sub-${idx + 1}`;
+					const label =
+						catalogLabelById.get(s.id) ||
+						s.projectionValues?.subagent?.label ||
+						s.projections?.subagent?.label ||
+						s.title ||
+						s.displayTitle ||
+						shortName;
+					return {
+						id: `SUB-${s.id}`,
+						sessionId: s.id,
+						parentNodeId,
+						depth: entry.depth,
+						directParentId: entry.directParentId,
+						summary: s,
+						shortName,
+						label,
+					};
+				});
+			};
+			for (const t of tasks) {
+				const tid = String(t.id || '').toUpperCase();
+				const w = workerByTag.get(tid);
+				if (!w) continue;
+				const subItems = buildSubItems(w.id, tid);
+				if (subItems.length > 0) {
+					totalSubsByNodeId.set(tid, subItems);
+					if (isParentExpanded(tid)) expandedSubsByNodeId.set(tid, subItems);
+				}
+			}
+			unmatchedWorkers.forEach((w, idx) => {
+				const eid = `EXTRA-${idx + 1}`;
+				const subItems = buildSubItems(w.id, eid);
+				if (subItems.length > 0) {
+					totalSubsByNodeId.set(eid, subItems);
+					if (isParentExpanded(eid)) expandedSubsByNodeId.set(eid, subItems);
+				}
+			});
+			const expandedParentsSig = [...expandedSubsByNodeId.entries()]
+				.map(([k, v]) => `${k}:${v.length}`)
+				.sort()
+				.join(',');
 
 			const audits = Array.isArray(run?.audits) ? run.audits : [];
 			const hasAuditLoop = audits.length > 0 || liveActivity?.kind === 'auditing';
@@ -2386,6 +2739,7 @@ window.__ModuleLoader__.load({
 				sortedWaves,
 				unmatchedWorkers,
 				hasAuditLoop,
+				expandedSubsByNodeId,
 			});
 			layoutSizeRef.current = { w: layout.width, h: layout.height };
 
@@ -2394,7 +2748,7 @@ window.__ModuleLoader__.load({
 			const maxNormalStageH = Math.max(410, Math.min(760, Math.floor((wrapSize.h || 900) - 345)));
 			const normalStageH = Math.max(400, Math.min(maxNormalStageH, layout.height + 68));
 			const autoFitKey = hasGraphData
-				? `${sessionId}|${run?.runId || ''}|${fullscreen ? 'fs' : 'norm'}|${tasks.length}|${unmatchedWorkers.length}|${hasAuditLoop ? 1 : 0}|${Math.round(stageSize.w / 20)}x${Math.round(stageSize.h / 20)}`
+				? `${sessionId}|${run?.runId || ''}|${fullscreen ? 'fs' : 'norm'}|${tasks.length}|${unmatchedWorkers.length}|${expandedParentsSig}|${hasAuditLoop ? 1 : 0}|${Math.round(stageSize.w / 20)}x${Math.round(stageSize.h / 20)}`
 				: '';
 
 			useEffect(() => {
@@ -2410,26 +2764,45 @@ window.__ModuleLoader__.load({
 			}, [hasGraphData, autoFitKey, stageSize.w, stageSize.h, fullscreen, normalStageH, layout.width, layout.height]);
 
 			if (isSubagentView) {
+				const isGrandchildView = Boolean(rootAncestorId && currentSummary?.parentId && rootAncestorId !== currentSummary.parentId);
 				return h(
 					'div',
 					{ className: 'dsh-ap_cmdWrap' },
 					h(
 						'div',
 						{ className: 'dsh-ap_emptyBox' },
-						h('div', { style: { fontSize: '15px', fontWeight: 700, marginBottom: '6px' } }, '🧭 当前位于子 Agent 会话'),
+						h(
+							'div',
+							{ style: { fontSize: '15px', fontWeight: 700, marginBottom: '6px' } },
+							isGrandchildView ? '🧭 当前位于二层孙智能体会话' : '🧭 当前位于子 Agent 会话',
+						),
 						h(
 							'div',
 							{ style: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary,#64748b)', marginBottom: '12px' } },
 							'领航全景指挥台归属于顶层主控会话。点击下方按钮返回主控俯视整支蜂群：',
 						),
 						h(
-							'button',
-							{
-								type: 'button',
-								className: 'dsh-ap_syncBtn',
-								onClick: () => openSessionInWorkspace(hostCtx, currentSummary.parentId),
-							},
-							'← 返回主控会话的领航全景',
+							'div',
+							{ style: { display: 'flex', justifyContent: 'center', gap: '8px', flexWrap: 'wrap' } },
+							h(
+								'button',
+								{
+									type: 'button',
+									className: 'dsh-ap_syncBtn',
+									onClick: () => openSessionInWorkspace(hostCtx, rootAncestorId || currentSummary.parentId),
+								},
+								'← 返回主控会话的领航全景',
+							),
+							isGrandchildView &&
+								h(
+									'button',
+									{
+										type: 'button',
+										className: 'dsh-ap_ghostBtn',
+										onClick: () => openSessionInWorkspace(hostCtx, currentSummary.parentId),
+									},
+									'↑ 返回直接父节点',
+								),
 						),
 					),
 				);
@@ -2746,18 +3119,55 @@ window.__ModuleLoader__.load({
 									);
 								}),
 
+								// Parent -> Expanded Depth-2+ Grandchild Sub-Branch Curves
+								Array.isArray(layout.subEdges) &&
+									layout.subEdges.map((se) => {
+										const isLit = hoveredSubId
+											? hoveredSubId === se.subId
+											: !lineageSet || lineageSet.has(se.parentNodeId);
+										const strokeColor = lineageSet && isLit ? '#4f46e5' : se.color;
+										return h(
+											'g',
+											{ key: `sub-edge-${se.id}` },
+											h('path', {
+												d: se.pathD,
+												fill: 'none',
+												stroke: strokeColor,
+												strokeWidth: isLit && (lineageSet || hoveredSubId) ? 2.1 : se.running ? 1.9 : 1.45,
+												strokeOpacity: lineageSet || hoveredSubId ? (isLit ? 0.92 : 0.14) : 0.72,
+												strokeDasharray: se.running ? '5 4' : undefined,
+												className: se.running ? 'dsh-ap_edge dsh-ap_flowEdge' : 'dsh-ap_edge',
+											}),
+											h('circle', {
+												cx: se.sourceX,
+												cy: se.sourceY,
+												r: 2.2,
+												fill: strokeColor,
+												fillOpacity: lineageSet || hoveredSubId ? (isLit ? 0.95 : 0.14) : 0.72,
+											}),
+											h('circle', {
+												cx: se.targetX,
+												cy: se.targetY,
+												r: 2.5,
+												fill: strokeColor,
+												fillOpacity: lineageSet || hoveredSubId ? (isLit ? 0.95 : 0.14) : 0.85,
+											}),
+										);
+									}),
+
 								// Left-Gutter Command Dispatch Curves (Lead -> Appended / Follow-up Subagents e.g. T7)
 								Array.isArray(layout.extraEdges) &&
-									layout.extraEdges.map((ee) =>
-										h(
+									layout.extraEdges.map((ee) => {
+										const eeLit = !lineageSet || lineageSet.has(ee.id);
+										return h(
 											'g',
 											{ key: `extra-edge-${ee.id}` },
 											h('path', {
 												d: ee.pathD,
 												fill: 'none',
 												stroke: '#06b6d4',
-												strokeWidth: ee.running ? 2.1 : 1.65,
-												strokeOpacity: lineageSet ? 0.25 : 0.78,
+												strokeWidth: lineageSet && eeLit ? 2.2 : ee.running ? 2.1 : 1.65,
+												strokeOpacity: lineageSet ? (eeLit ? 0.95 : 0.18) : 0.78,
 												strokeDasharray: '5 4',
 												className: ee.running ? 'dsh-ap_edge dsh-ap_flowEdge' : 'dsh-ap_edge',
 											}),
@@ -2766,10 +3176,10 @@ window.__ModuleLoader__.load({
 												cy: ee.targetY,
 												r: 2.8,
 												fill: '#06b6d4',
-												fillOpacity: lineageSet ? 0.3 : 0.9,
+												fillOpacity: lineageSet ? (eeLit ? 0.95 : 0.2) : 0.9,
 											}),
-										),
-									),
+										);
+									}),
 
 								// Closed-Loop Right-Margin Audit Feedback Arc
 								layout.auditArc &&
@@ -3089,6 +3499,7 @@ window.__ModuleLoader__.load({
 										'span',
 										{ style: { whiteSpace: 'nowrap', flex: '0 0 auto' } },
 										`蜂群 ${dshWorkers.length} 节点`,
+										allDescendants.length > 0 ? ` (+${allDescendants.length} 孙)` : '',
 										runningWorkersCount > 0 ? ` · ${runningWorkersCount} 运行中` : '',
 										leadMetrics.ctxPct !== null ? ` · ${formatPct(leadMetrics.ctxPct)}` : '',
 									),
@@ -3104,18 +3515,21 @@ window.__ModuleLoader__.load({
 									),
 							),
 
-							// ── Left Wave Rail Labels ──
+							// ── Left Wave Rail Labels (including indented depth-2 grandchild sub-rows) ──
 							layout.waveRails.map((rail) => {
-								const doneCount = rail.items.filter((it) => {
-									if (it.kind === 'extra') return !it.worker.running;
-									const w = workerByTag.get(it.id);
-									return Boolean(w && !w.running);
-								}).length;
+								const doneCount = rail.isSub
+									? rail.doneCount || 0
+									: rail.items.filter((it) => {
+											if (it.kind === 'extra') return !it.worker.running;
+											const w = workerByTag.get(it.id);
+											return Boolean(w && !w.running);
+										}).length;
 								return h(
 									'div',
 									{
 										key: rail.key,
 										className: 'dsh-ap_waveRail',
+										'data-sub': rail.isSub ? 'true' : 'false',
 										style: { top: `${rail.y}px`, borderLeftColor: rail.color },
 										title: `${rail.label}：${doneCount}/${rail.count} 已完成`,
 									},
@@ -3159,6 +3573,10 @@ window.__ModuleLoader__.load({
 										matched?.displayTitle ||
 										matched?.id
 									: task.title;
+								const nodeSubs = totalSubsByNodeId.get(pos.id) || [];
+								const hasNodeSubs = nodeSubs.length > 0;
+								const isSubsExp = hasNodeSubs && expandedSubsByNodeId.has(pos.id);
+								const hasRunningSub = hasNodeSubs && nodeSubs.some((s) => s.summary?.running);
 
 								return h(
 									'div',
@@ -3178,9 +3596,9 @@ window.__ModuleLoader__.load({
 											height: `${pos.h}px`,
 											borderTopColor: pos.color,
 										},
-										title: `${extraBadge} · ${titleText}${owned.length ? `\n负责文件：${owned.join(', ')}` : ''}${deps.length ? `\n前置依赖：${deps.join(', ')}` : ''}`,
-										onMouseEnter: isExtra ? undefined : () => setHoveredTaskId(pos.id),
-										onMouseLeave: isExtra ? undefined : () => setHoveredTaskId((cur) => (cur === pos.id ? null : cur)),
+										title: `${extraBadge} · ${titleText}${hasNodeSubs ? `\n下属孙智能体：${nodeSubs.length} 个` : ''}${owned.length ? `\n负责文件：${owned.join(', ')}` : ''}${deps.length ? `\n前置依赖：${deps.join(', ')}` : ''}`,
+										onMouseEnter: isExtra && !hasNodeSubs ? undefined : () => setHoveredTaskId(pos.id),
+										onMouseLeave: isExtra && !hasNodeSubs ? undefined : () => setHoveredTaskId((cur) => (cur === pos.id ? null : cur)),
 										onClick: matched
 											? () => {
 													if (Date.now() < suppressClickUntilRef.current) return;
@@ -3213,7 +3631,35 @@ window.__ModuleLoader__.load({
 											),
 											h('span', { className: 'dsh-ap_dagAgent' }, agentShortName),
 										),
-										h('span', { className: 'dsh-ap_statusDot', 'data-s': status, title: status === 'running' ? '运行中' : status === 'done' ? '已完成' : '待派发' }),
+										h(
+											'div',
+											{ className: 'dsh-ap_dagHeadRight' },
+											hasNodeSubs &&
+												h(
+													'button',
+													{
+														type: 'button',
+														className: 'dsh-ap_subToggle',
+														'data-running': hasRunningSub ? 'true' : 'false',
+														'aria-expanded': isSubsExp ? 'true' : 'false',
+														style: hasRunningSub
+															? undefined
+															: {
+																	color: pos.color,
+																	background: hexToRgba(pos.color, 0.16),
+																	borderColor: hexToRgba(pos.color, 0.48),
+																},
+														title: `点击${isSubsExp ? '折叠' : '展开'} ${nodeSubs.length} 个下属孙智能体`,
+														onClick: (e) => {
+															e.preventDefault();
+															e.stopPropagation();
+															toggleParentExpanded(pos.id);
+														},
+													},
+													`↳ ${nodeSubs.length}孙 ${isSubsExp ? '▾' : '▸'}`,
+												),
+											h('span', { className: 'dsh-ap_statusDot', 'data-s': status, title: status === 'running' ? '运行中' : status === 'done' ? '已完成' : '待派发' }),
+										),
 									),
 									h('div', { className: 'dsh-ap_dagTitle' }, titleText),
 									h(
@@ -3262,6 +3708,113 @@ window.__ModuleLoader__.load({
 								);
 							}),
 
+							// ── TIER 3: EXPANDED DEPTH-2+ GRANDCHILD SUBAGENT CARDS ──
+							layout.subNodePos &&
+								[...layout.subNodePos.values()].map((sPos) => {
+									const sub = sPos.sub;
+									const s = sub.summary;
+									const status = s?.running ? 'running' : 'done';
+									const metrics = workerMetricsById.get(sub.sessionId) || extractSessionMetrics(s, false);
+									const isLit = hoveredSubId
+										? hoveredSubId === sPos.id
+										: Boolean(lineageSet && lineageSet.has(sPos.parentNodeId));
+									const isDim = hoveredSubId
+										? hoveredSubId !== sPos.id
+										: Boolean(lineageSet && !lineageSet.has(sPos.parentNodeId));
+
+									const leftMetric = [];
+									if (metrics?.tokens > 0) leftMetric.push(formatCompactTokens(metrics.tokens));
+									if (metrics?.costUsd !== null && metrics?.costUsd !== undefined) leftMetric.push(formatCnyFromUsd(metrics.costUsd));
+									const rightMetric = [];
+									if (metrics?.durationMs) rightMetric.push(formatDurationMs(metrics.durationMs));
+									if (metrics?.steps !== null && metrics?.steps !== undefined && metrics.steps > 0) {
+										rightMetric.push(`${metrics.steps}步`);
+									} else if (metrics?.ctxPct !== null && metrics?.ctxPct !== undefined) {
+										rightMetric.push(formatPct(metrics.ctxPct));
+									}
+
+									const depthBadge = sub.depth > 2 ? `↳ L${sub.depth}` : '↳ 孙';
+
+									return h(
+										'div',
+										{
+											key: sPos.id,
+											className: 'dsh-ap_subNode',
+											'data-status': status,
+											'data-dim': isDim ? 'true' : 'false',
+											'data-lit': isLit ? 'true' : 'false',
+											role: 'button',
+											tabIndex: 0,
+											style: {
+												left: `${sPos.x}px`,
+												top: `${sPos.y}px`,
+												width: `${sPos.w}px`,
+												height: `${sPos.h}px`,
+												borderLeftColor: sPos.color,
+											},
+											title: `${depthBadge} ${sub.shortName} · ${sub.label}（点击钻取查看孙智能体轨迹）`,
+											onMouseEnter: () => {
+												setHoveredSubId(sPos.id);
+												setHoveredTaskId(sPos.parentNodeId);
+											},
+											onMouseLeave: () => {
+												setHoveredSubId((cur) => (cur === sPos.id ? null : cur));
+												setHoveredTaskId((cur) => (cur === sPos.parentNodeId ? null : cur));
+											},
+											onClick: () => {
+												if (Date.now() < suppressClickUntilRef.current) return;
+												setFullscreen(false);
+												openSessionInWorkspace(hostCtx, sub.sessionId);
+											},
+											onKeyDown: (e) => {
+												if (e.key === 'Enter' || e.key === ' ') {
+													e.preventDefault();
+													openSessionInWorkspace(hostCtx, sub.sessionId);
+												}
+											},
+										},
+										h(
+											'div',
+											{ className: 'dsh-ap_dagHead' },
+											h(
+												'div',
+												{ className: 'dsh-ap_dagIdWrap' },
+												h(
+													'span',
+													{
+														className: 'dsh-ap_subTag',
+														style: { background: hexToRgba(sPos.color, 0.14), color: sPos.color },
+													},
+													depthBadge,
+												),
+												h('span', { className: 'dsh-ap_dagAgent' }, sub.shortName),
+											),
+											h('span', { className: 'dsh-ap_statusDot', 'data-s': status, title: status === 'running' ? '运行中' : '已完成' }),
+										),
+										h('div', { className: 'dsh-ap_dagTitle' }, sub.label),
+										h(
+											'div',
+											{ className: 'dsh-ap_dagMetrics' },
+											h(
+												'span',
+												{ className: leftMetric.length > 0 ? 'dsh-ap_dagMetricStrong' : undefined },
+												leftMetric.length > 0 ? leftMetric.join(' · ') : status === 'running' ? '执行中…' : '已完成 ↗',
+											),
+											h('span', null, rightMetric.join(' · ')),
+										),
+										metrics?.ctxPct !== null &&
+											metrics?.ctxPct !== undefined &&
+											h(
+												'div',
+												{ className: 'dsh-ap_ctxTrack', title: `上下文占用 ${formatPct(metrics.ctxPct)}` },
+												h('div', {
+													className: 'dsh-ap_ctxFill',
+													style: { width: `${Math.max(4, Math.min(100, metrics.ctxPct))}%`, background: sPos.color },
+												}),
+											),
+									);
+								}),
+
 							// Waiting notice when no wave tasks exist yet
 							layout.waveGroups.length === 0 &&
 								h(
@@ -3307,7 +3860,17 @@ window.__ModuleLoader__.load({
 									`风险 ${run.plan.risk_level.toUpperCase()}`,
 								),
 							swarmTotalParts.length > 0 &&
-								h('span', { className: 'dsh-ap_badge', title: '主控 + 全体 DSH 蜂群子 Agent 累计消耗' }, `总计 ${swarmTotalParts.join(' · ')}`),
+								h(
+									'span',
+									{
+										className: 'dsh-ap_badge',
+										title:
+											allDescendants.length > 0
+												? `主控 + 全体 DSH 蜂群（含 ${allDescendants.length} 个孙智能体）累计消耗`
+												: '主控 + 全体 DSH 蜂群子 Agent 累计消耗',
+									},
+									`总计 ${swarmTotalParts.join(' · ')}`,
+								),
 							recentRuns.length > 1 &&
 								h(
 									'select',
@@ -3360,16 +3923,21 @@ window.__ModuleLoader__.load({
 									type: 'button',
 									className: 'dsh-ap_ghostBtn',
 									onClick: () => {
-										fetchOverview('');
+										fetchOverview('', true);
 										fetchQuota(true);
+										probedWorkersRef.current = new Set();
 										try {
 											const svc = hostCtx?.get?.('sessions');
 											if (typeof svc?.refreshSubagents === 'function' && sessionId) {
 												svc.refreshSubagents(sessionId).catch(() => {});
+												for (const w of dshWorkers) {
+													svc.refreshSubagents(w.id).catch(() => {});
+												}
 											}
 										} catch {
 											// Optional
 										}
+										setLivePollTick((v) => v + 1);
 									},
 								},
 								'↻ 刷新',

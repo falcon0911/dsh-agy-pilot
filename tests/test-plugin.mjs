@@ -225,7 +225,7 @@ test('full lifecycle: toggle mode -> agy_plan -> confirm -> agy_audit NEEDS_FIX 
       },
     };
 
-    const { ctx, tools, commands, routes, contexts } = createMockCordisCtx();
+    const { ctx, tools, commands, routes, sections, contexts } = createMockCordisCtx();
     applyAgyPilot(
       ctx,
       {
@@ -246,6 +246,9 @@ test('full lifecycle: toggle mode -> agy_plan -> confirm -> agy_audit NEEDS_FIX 
     assert.ok(routes.has(MODE_PATH));
     assert.ok(routes.has(USAGE_PATH));
     assert.ok(routes.has(MODELS_PATH));
+    assert.ok(sections.length >= 1);
+    assert.match(sections[0].text, /二层孙智能体护栏/);
+    assert.match(sections[0].text, /严禁多个孙智能体并发写入同一文件/);
 
     // Verify GET/POST /api/agy-pilot/models updates live plan/audit model + intentMode + grillEngine immediately
     const mGet = await (await routes.get(MODELS_PATH).fetch(new Request('http://localhost/api/agy-pilot/models'))).json();
@@ -399,4 +402,61 @@ test('client.js registers exact dsh-agy-pilot id and conversation.input.right sl
   });
   assert.ok(mountedSlots.some((s) => s.meta.name === 'conversation.input.right' && s.meta.id === 'agy-pilot'));
   assert.ok(mountedSlots.some((s) => s.meta.name === 'conversation.composer.dock' && s.meta.id === 'agy-pilot-dock'));
+  assert.ok(mountedSlots.some((s) => s.meta.name === 'conversation.view' && s.meta.id === 'agy-pilot-command'));
+});
+
+test('overview route recursively hydrates depth-2 grandchild descendantMeta via sessionQuery', async () => {
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-desc-test-'));
+  try {
+    const { ctx, routes } = createMockCordisCtx();
+    const mockProjections = {
+      'root-1': {
+        subagentCatalog: [{ id: 'w-t5', name: 'nextx-t5-api', label: 'T5 静态接口审计', createdAt: 1000 }],
+      },
+      'w-t5': {
+        subagent: { mode: 'continuable', label: 'T5 静态接口审计' },
+        subagentTiming: { settledMs: 420_000, lastTurnCompleted: true },
+        subagentCatalog: [
+          { id: 'gc-1', name: 't5-shard-auth', label: 'T5-1 鉴权分片', createdAt: 1100 },
+          { id: 'gc-2', name: 't5-shard-bill', label: 'T5-2 计费分片', createdAt: 1200 },
+        ],
+      },
+      'gc-1': {
+        subagent: { mode: 'continuable', label: 'T5-1 鉴权分片' },
+        subagentTiming: { settledMs: 88_000, lastTurnCompleted: true },
+      },
+      'gc-2': {
+        subagent: { mode: 'continuable', label: 'T5-2 计费分片' },
+        subagentTiming: { settledMs: 134_000, lastTurnCompleted: true },
+      },
+    };
+    ctx.sessionQuery = {
+      async observeSession(id) {
+        return {
+          projections: { values: mockProjections[id] || {} },
+          dispose() {},
+        };
+      },
+    };
+
+    applyAgyPilot(ctx, { stateDir: path.join(tmpBase, 'state') });
+    const res = await routes
+      .get('/api/agy-pilot/overview')
+      .fetch(new Request('http://localhost/api/agy-pilot/overview?sessionId=root-1'));
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.ok, true);
+    assert.equal(data.descendantMeta['w-t5'].depth, 1);
+    assert.equal(data.descendantMeta['w-t5'].name, 'nextx-t5-api');
+    assert.equal(data.descendantMeta['w-t5'].durationMs, 420_000);
+    assert.equal(data.descendantMeta['gc-1'].depth, 2);
+    assert.equal(data.descendantMeta['gc-1'].parentId, 'w-t5');
+    assert.equal(data.descendantMeta['gc-1'].name, 't5-shard-auth');
+    assert.equal(data.descendantMeta['gc-1'].label, 'T5-1 鉴权分片');
+    assert.equal(data.descendantMeta['gc-1'].durationMs, 88_000);
+    assert.equal(data.descendantMeta['gc-2'].order, 1);
+    assert.equal(data.descendantMeta['gc-2'].durationMs, 134_000);
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
 });

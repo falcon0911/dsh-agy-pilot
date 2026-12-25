@@ -231,7 +231,7 @@ dsh-agy-pilot/
 │   ├── schemas.mjs         # JSON Schemas, DAG conflict separation, Markdown renderers
 │   ├── git-worktree.mjs    # Git repo track classifier, outer task worktree & diff collector
 │   └── state-store.mjs     # 0600 atomic persistence (modes, prefs, grills, runs)
-└── tests/                  # Zero-dependency unit tests using Node's built-in node:test (18 tests)
+└── tests/                  # Zero-dependency unit tests using Node's built-in node:test (19 tests)
 ```
 
 Run syntax checks and unit tests:
