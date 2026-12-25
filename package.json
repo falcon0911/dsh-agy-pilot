@@ -1,6 +1,6 @@
 {
   "name": "dsh-agy-pilot",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "AGY Neon XHigh architect planner & auditor orchestrating DSH concurrent agent swarms — with War-Room SVG DAG Pilot Command tab, native Fleet shadow projection, /grill-me interview, live model/effort/quota popover, and Git worktree isolation.",
   "icon": "icon.svg",
   "type": "module",

@@ -1,5 +1,5 @@
 /**
- * dsh-agy-pilot — Browser half v0.6.1.
+ * dsh-agy-pilot — Browser half v0.6.2.
  *
  * - Compact self-explanatory rounded-rectangle button in `conversation.input.right`:
  *   `AGY 领航 · 关` / `AGY 领航 · 确认` / `AGY 领航 · 全自动⚡` (and live elapsed
@@ -202,12 +202,34 @@ window.__ModuleLoader__.load({
 			'.dsh-ap_runSelect{padding:2px 7px;border-radius:6px;border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.26));',
 			'background:var(--dsw-alias-bg-layer-2,transparent);color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:11px}',
 
-			/* War-Room Graph Stage */
-			'.dsh-ap_graphCard{position:relative;border-radius:14px;border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.2));',
+			/* War-Room Interactive Zoom/Pan Graph Stage */
+			'.dsh-ap_graphCard{position:relative;border-radius:14px;border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.22));',
 			'background-color:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.025));',
-			'background-image:radial-gradient(rgba(100,116,139,.15) 1px,transparent 1px);background-size:20px 20px;',
-			'overflow-x:auto;overflow-y:hidden;padding:10px 8px 14px}',
-			'.dsh-ap_canvas{position:relative;margin:0 auto}',
+			'background-image:radial-gradient(rgba(100,116,139,.17) 1px,transparent 1px);background-size:20px 20px;',
+			'overflow:hidden;padding:0;touch-action:none}',
+			'.dsh-ap_graphCard[data-fullscreen="true"]{width:calc(100vw - 28px);height:calc(100vh - 28px);border-radius:16px;',
+			'background-color:var(--dsw-alias-bg-layer-0,#ffffff);box-shadow:0 24px 80px rgba(15,23,42,.38)}',
+			'.dsh-ap_fsBackdrop{position:fixed;inset:0;z-index:2147483640;background:rgba(15,23,42,.44);backdrop-filter:blur(4px);',
+			'display:flex;align-items:center;justify-content:center;padding:14px;box-sizing:border-box}',
+			'.dsh-ap_viewport{position:absolute;inset:0;overflow:hidden;cursor:grab;user-select:none}',
+			'.dsh-ap_viewport[data-dragging="true"]{cursor:grabbing}',
+			'.dsh-ap_canvas{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}',
+			'.dsh-ap_hud{position:absolute;top:10px;right:12px;z-index:16;display:inline-flex;align-items:center;gap:2px;padding:3px 4px;',
+			'border-radius:9px;border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.24));',
+			'background:var(--dsw-alias-bg-layer-1,rgba(255,255,255,.92));backdrop-filter:blur(8px);box-shadow:0 3px 12px rgba(15,23,42,.09)}',
+			'.dsh-ap_hudBtn{display:inline-flex;align-items:center;justify-content:center;gap:3px;height:24px;min-width:24px;padding:0 7px;',
+			'border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary,inherit);',
+			'font:inherit;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;font-variant-numeric:tabular-nums}',
+			'.dsh-ap_hudBtn:hover{background:rgba(59,130,246,.12);color:#2563eb}',
+			'.dsh-ap_hudBtn[data-active="true"]{background:rgba(59,130,246,.16);color:#2563eb}',
+			'.dsh-ap_hudSep{width:1px;height:14px;background:var(--dsw-alias-border-l1,rgba(128,128,128,.24));margin:0 2px}',
+			'.dsh-ap_fsHeader{position:absolute;top:10px;left:12px;z-index:16;display:inline-flex;align-items:center;gap:7px;padding:4px 10px;',
+			'border-radius:9px;border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.24));',
+			'background:var(--dsw-alias-bg-layer-1,rgba(255,255,255,.92));backdrop-filter:blur(8px);box-shadow:0 3px 12px rgba(15,23,42,.08);',
+			'font-size:12px;font-weight:700;max-width:calc(100% - 310px);overflow:hidden}',
+			'.dsh-ap_canvasHint{position:absolute;left:12px;bottom:8px;z-index:14;padding:2px 8px;border-radius:999px;',
+			'font-size:10px;color:var(--dsw-alias-label-secondary,#64748b);background:var(--dsw-alias-bg-layer-1,rgba(255,255,255,.82));',
+			'border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.16));pointer-events:none;opacity:.82}',
 			'.dsh-ap_svg{position:absolute;inset:0;z-index:0;pointer-events:none;overflow:visible}',
 			'@keyframes dsh-ap-dash{to{stroke-dashoffset:-24}}',
 			'.dsh-ap_flowEdge{stroke-dasharray:6 6;animation:dsh-ap-dash 1.2s linear infinite}',
@@ -1586,26 +1608,8 @@ window.__ModuleLoader__.load({
 		function computeCommandGraphLayout({ canvasW, sortedWaves, unmatchedWorkers, hasAuditLoop }) {
 			const railW = 48;
 			const loopW = hasAuditLoop ? 54 : 14;
-			const innerLeft = railW;
-			const innerW = Math.max(640, canvasW - railW - loopW);
-			const cx = Math.round(innerLeft + innerW / 2);
-
-			const topPad = 14;
-			const apexW = Math.min(innerW - 12, 820);
-			const apexH = 98;
-			const apex = { x: Math.round(cx - apexW / 2), y: topPad, w: apexW, h: apexH, cx };
-
-			const gap01 = 36;
-			const leadW = Math.min(innerW - 40, 490);
-			const leadH = 64;
-			const lead = { x: Math.round(cx - leadW / 2), y: apex.y + apex.h + gap01, w: leadW, h: leadH, cx };
-
-			const gap12 = 34;
-			const cardH = 90;
-			const rowGapY = 34;
-			const subRowGapY = 14;
 			const gapX = 18;
-			const maxPerRow = 4;
+			const maxPerRow = 6;
 
 			// Build unified wave rows (planned waves + optional unmatched workers wave)
 			const waveGroups = sortedWaves.map(([waveNum, waveTasks]) => ({
@@ -1634,6 +1638,29 @@ window.__ModuleLoader__.load({
 					})),
 				});
 			}
+
+			// Allow wide concurrent waves (5-6 agents side-by-side) to expand naturally on the zoomable canvas
+			const widestRow = Math.max(1, ...waveGroups.map((g) => Math.min(maxPerRow, g.items.length)));
+			const minWideInner = widestRow >= 5 ? widestRow * 208 + (widestRow - 1) * gapX + 24 : 640;
+			const graphW = Math.max(Math.min(1120, Math.max(760, canvasW)), minWideInner + railW + loopW);
+			const innerLeft = railW;
+			const innerW = Math.max(640, graphW - railW - loopW);
+			const cx = Math.round(innerLeft + innerW / 2);
+
+			const topPad = 14;
+			const apexW = Math.min(innerW - 12, 820);
+			const apexH = 98;
+			const apex = { x: Math.round(cx - apexW / 2), y: topPad, w: apexW, h: apexH, cx };
+
+			const gap01 = 36;
+			const leadW = Math.min(innerW - 40, 490);
+			const leadH = 64;
+			const lead = { x: Math.round(cx - leadW / 2), y: apex.y + apex.h + gap01, w: leadW, h: leadH, cx };
+
+			const gap12 = 34;
+			const cardH = 90;
+			const rowGapY = 34;
+			const subRowGapY = 14;
 
 			const nodePos = new Map();
 			const waveRails = [];
@@ -1692,7 +1719,7 @@ window.__ModuleLoader__.load({
 			// Compute right-margin feedback arc geometry if audits exist
 			let auditArc = null;
 			if (hasAuditLoop) {
-				const laneX = canvasW - 22;
+				const laneX = graphW - 22;
 				const startY = waveGroups.length > 0 ? contentBottomY - Math.round(cardH / 2) : lead.y + Math.round(lead.h / 2);
 				const lastWave = waveGroups[waveGroups.length - 1];
 				let startX = lead.x + lead.w;
@@ -1724,7 +1751,7 @@ window.__ModuleLoader__.load({
 			}
 
 			return {
-				width: canvasW,
+				width: graphW,
 				height,
 				cx,
 				apex,
@@ -1756,6 +1783,29 @@ window.__ModuleLoader__.load({
 			return `M ${x1} ${y1} C ${x1} ${c1y}, ${x2} ${c2y}, ${x2} ${y2}`;
 		}
 
+		const MIN_ZOOM = 0.3;
+		const MAX_ZOOM = 1.8;
+
+		function clampNum(v, lo, hi) {
+			return Math.max(lo, Math.min(hi, v));
+		}
+
+		function computeFitTransform(vpW, vpH, gW, gH) {
+			const safeVpW = Math.max(320, vpW || 960);
+			const safeVpH = Math.max(260, vpH || 560);
+			const padX = 22;
+			const padTop = 44;
+			const padBot = 28;
+			const zoom = clampNum(
+				Math.min((safeVpW - padX * 2) / Math.max(1, gW), (safeVpH - padTop - padBot) / Math.max(1, gH)),
+				MIN_ZOOM,
+				1.0,
+			);
+			const x = Math.round((safeVpW - gW * zoom) / 2);
+			const y = Math.round(padTop + Math.max(0, (safeVpH - padTop - padBot - gH * zoom) / 2));
+			return { x, y, zoom };
+		}
+
 		function AgyPilotCommandView(props) {
 			const { sessionId, hostCtx } = props;
 			const [overview, setOverview] = useState(null);
@@ -1771,17 +1821,61 @@ window.__ModuleLoader__.load({
 			const [workerHeads, setWorkerHeads] = useState({});
 			const [nowMs, setNowMs] = useState(() => Date.now());
 			const [sessionsSnap, setSessionsSnap] = useState(() => readSessionsSnapshot(hostCtx));
-			const [stageWidth, setStageWidth] = useState(1020);
+			const [wrapSize, setWrapSize] = useState(() => ({
+				w: 1120,
+				h: typeof window !== 'undefined' ? window.innerHeight : 900,
+			}));
+			const [stageSize, setStageSize] = useState({ w: 1080, h: 560 });
+			const [fullscreen, setFullscreen] = useState(false);
+			const [view, setView] = useState({ x: 0, y: 12, zoom: 1 });
+			const [animating, setAnimating] = useState(false);
+			const [isDragging, setIsDragging] = useState(false);
+
+			const wrapRef = useRef(null);
 			const stageRef = useRef(null);
+			const viewportRef = useRef(null);
+			const viewRef = useRef(view);
+			viewRef.current = view;
+			const stageSizeRef = useRef(stageSize);
+			stageSizeRef.current = stageSize;
+			const layoutSizeRef = useRef({ w: 1080, h: 850 });
+			const dragRef = useRef(null);
+			const suppressClickUntilRef = useRef(0);
+			const autoFitKeyRef = useRef('');
 			const mountedRef = useRef(true);
 
-			// Measure graph stage width responsively
+			// Measure outer width and true browser viewport height so normal stage clears floating bottom composer
+			useEffect(() => {
+				const el = wrapRef.current;
+				const update = () => {
+					const w = Math.floor(el?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth - 280 : 1120));
+					const h = typeof window !== 'undefined' ? window.innerHeight : 900;
+					if (w > 200 && h > 200) {
+						setWrapSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+					}
+				};
+				update();
+				window.addEventListener('resize', update);
+				let ro = null;
+				if (el && typeof ResizeObserver === 'function') {
+					ro = new ResizeObserver(update);
+					ro.observe(el);
+				}
+				return () => {
+					window.removeEventListener('resize', update);
+					if (ro) ro.disconnect();
+				};
+			}, [Boolean(overview?.run || overview?.grill || overview?.liveActivity)]);
+
 			useEffect(() => {
 				const el = stageRef.current;
 				if (!el) return undefined;
 				const update = () => {
 					const w = Math.floor(el.clientWidth || 0);
-					if (w > 200) setStageWidth(Math.max(760, Math.min(1140, w - 18)));
+					const h = Math.floor(el.clientHeight || 0);
+					if (w > 200 && h > 160) {
+						setStageSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+					}
 				};
 				update();
 				if (typeof ResizeObserver === 'function') {
@@ -1791,7 +1885,169 @@ window.__ModuleLoader__.load({
 				}
 				window.addEventListener('resize', update);
 				return () => window.removeEventListener('resize', update);
-			}, [Boolean(overview?.run || overview?.grill || overview?.liveActivity)]);
+			}, [Boolean(overview?.run || overview?.grill || overview?.liveActivity), fullscreen]);
+
+			// Escape key exits fullscreen war-room view
+			useEffect(() => {
+				if (!fullscreen) return undefined;
+				const onKey = (e) => {
+					if (e.key === 'Escape') setFullscreen(false);
+				};
+				window.addEventListener('keydown', onKey);
+				return () => window.removeEventListener('keydown', onKey);
+			}, [fullscreen]);
+
+			// Interactive wheel handler: Ctrl/Cmd+Wheel & trackpad pinch zoom at cursor; normal scroll never hijacked
+			useEffect(() => {
+				const vpEl = viewportRef.current;
+				if (!vpEl) return undefined;
+				const onWheel = (e) => {
+					if (e.ctrlKey || e.metaKey) {
+						e.preventDefault();
+						const rect = vpEl.getBoundingClientRect();
+						const mx = e.clientX - rect.left;
+						const my = e.clientY - rect.top;
+						const cur = viewRef.current;
+						const rawFactor = Math.exp(-e.deltaY * 0.008);
+						const factor = clampNum(rawFactor, 0.84, 1.19);
+						const nextZoom = clampNum(cur.zoom * factor, MIN_ZOOM, MAX_ZOOM);
+						if (Math.abs(nextZoom - cur.zoom) < 0.0005) return;
+						const ratio = nextZoom / cur.zoom;
+						setAnimating(false);
+						setView({
+							x: mx - (mx - cur.x) * ratio,
+							y: my - (my - cur.y) * ratio,
+							zoom: nextZoom,
+						});
+					} else if (fullscreen) {
+						// In fullscreen mode (no page behind), plain two-finger trackpad scroll pans smoothly
+						e.preventDefault();
+						const cur = viewRef.current;
+						setAnimating(false);
+						setView({
+							x: cur.x - e.deltaX,
+							y: cur.y - e.deltaY,
+							zoom: cur.zoom,
+						});
+					}
+				};
+				vpEl.addEventListener('wheel', onWheel, { passive: false });
+				return () => vpEl.removeEventListener('wheel', onWheel);
+			}, [Boolean(overview?.run || overview?.grill || overview?.liveActivity), fullscreen]);
+
+			// Window pointermove / pointerup for drag-to-pan with >4px click threshold
+			useEffect(() => {
+				const onMove = (e) => {
+					const drag = dragRef.current;
+					if (!drag) return;
+					const dx = e.clientX - drag.startX;
+					const dy = e.clientY - drag.startY;
+					if (!drag.moved && Math.hypot(dx, dy) > 4) {
+						drag.moved = true;
+						setIsDragging(true);
+					}
+					if (drag.moved) {
+						setAnimating(false);
+						setView((cur) => ({
+							x: drag.origX + dx,
+							y: drag.origY + dy,
+							zoom: cur.zoom,
+						}));
+					}
+				};
+				const onUp = () => {
+					const drag = dragRef.current;
+					if (!drag) return;
+					if (drag.moved) {
+						suppressClickUntilRef.current = Date.now() + 200;
+					}
+					dragRef.current = null;
+					setIsDragging(false);
+				};
+				window.addEventListener('pointermove', onMove);
+				window.addEventListener('pointerup', onUp);
+				window.addEventListener('pointercancel', onUp);
+				return () => {
+					window.removeEventListener('pointermove', onMove);
+					window.removeEventListener('pointerup', onUp);
+					window.removeEventListener('pointercancel', onUp);
+				};
+			}, []);
+
+			const fitToView = useCallback((animate = true) => {
+				const vpEl = viewportRef.current;
+				const vpW = vpEl?.clientWidth || stageSizeRef.current.w;
+				const vpH = vpEl?.clientHeight || stageSizeRef.current.h;
+				const { w: gW, h: gH } = layoutSizeRef.current;
+				setAnimating(Boolean(animate));
+				setView(computeFitTransform(vpW, vpH, gW, gH));
+			}, []);
+
+			const resetTo100 = useCallback((animate = true) => {
+				const vpEl = viewportRef.current;
+				const vpW = vpEl?.clientWidth || stageSizeRef.current.w;
+				const { w: gW } = layoutSizeRef.current;
+				setAnimating(Boolean(animate));
+				setView({ x: Math.round((vpW - gW) / 2), y: 44, zoom: 1 });
+			}, []);
+
+			const zoomByStep = useCallback((mult) => {
+				const vpEl = viewportRef.current;
+				const vpW = vpEl?.clientWidth || stageSizeRef.current.w;
+				const vpH = vpEl?.clientHeight || stageSizeRef.current.h;
+				const cx = vpW / 2;
+				const cy = vpH / 2;
+				const cur = viewRef.current;
+				const nextZoom = clampNum(Math.round(cur.zoom * mult * 100) / 100, MIN_ZOOM, MAX_ZOOM);
+				const ratio = nextZoom / cur.zoom;
+				setAnimating(true);
+				setView({
+					x: cx - (cx - cur.x) * ratio,
+					y: cy - (cy - cur.y) * ratio,
+					zoom: nextZoom,
+				});
+			}, []);
+
+			const handleViewportPointerDown = useCallback((e) => {
+				if (e.button !== 0) return;
+				if (e.target?.closest?.('.dsh-ap_hud, .dsh-ap_miniBtn, .dsh-ap_fsHeader')) return;
+				dragRef.current = {
+					startX: e.clientX,
+					startY: e.clientY,
+					origX: viewRef.current.x,
+					origY: viewRef.current.y,
+					moved: false,
+				};
+			}, []);
+
+			const handleViewportDoubleClick = useCallback(
+				(e) => {
+					if (e.target?.closest?.('.dsh-ap_hud, .dsh-ap_dagNode, .dsh-ap_apexNode, .dsh-ap_leadNode, button')) return;
+					const cur = viewRef.current;
+					const vpEl = viewportRef.current;
+					const vpW = vpEl?.clientWidth || stageSizeRef.current.w;
+					const vpH = vpEl?.clientHeight || stageSizeRef.current.h;
+					const { w: gW, h: gH } = layoutSizeRef.current;
+					const fit = computeFitTransform(vpW, vpH, gW, gH);
+					if (Math.abs(cur.zoom - 1) < 0.06 && fit.zoom < 0.96) {
+						fitToView(true);
+					} else if (vpEl) {
+						const rect = vpEl.getBoundingClientRect();
+						const mx = e.clientX - rect.left;
+						const my = e.clientY - rect.top;
+						const ratio = 1 / cur.zoom;
+						setAnimating(true);
+						setView({
+							x: mx - (mx - cur.x) * ratio,
+							y: my - (my - cur.y) * ratio,
+							zoom: 1,
+						});
+					} else {
+						resetTo100(true);
+					}
+				},
+				[fitToView, resetTo100],
+			);
 
 			// Subscribe to live DSH sessions.list & trigger subagent projection hydration
 			useEffect(() => {
@@ -2052,6 +2308,41 @@ window.__ModuleLoader__.load({
 				usage?.groups?.[0] ||
 				null;
 
+			const audits = Array.isArray(run?.audits) ? run.audits : [];
+			const hasAuditLoop = audits.length > 0 || liveActivity?.kind === 'auditing';
+			const hasGraphData = Boolean(!isSubagentView && (run || grill || liveActivity));
+
+			// Compute SVG DAG layout BEFORE early returns so Auto-Fit effect keeps strict React hook order
+			const { reduced: reducedEdges, rawEdges } = reduceTransitiveEdges(tasks);
+			const stageBaseW = Math.max(760, Math.min(1140, (stageSize.w || wrapSize.w || 1080) - 8));
+			const layout = computeCommandGraphLayout({
+				canvasW: stageBaseW,
+				sortedWaves,
+				unmatchedWorkers,
+				hasAuditLoop,
+			});
+			layoutSizeRef.current = { w: layout.width, h: layout.height };
+
+			// Option A (Smart Auto Fit-to-View, capped at 100%):
+			// Small DAGs render crisp at 100%; larger multi-wave DAGs auto-fit cleanly above the floating composer.
+			const maxNormalStageH = Math.max(410, Math.min(760, Math.floor((wrapSize.h || 900) - 345)));
+			const normalStageH = Math.max(400, Math.min(maxNormalStageH, layout.height + 68));
+			const autoFitKey = hasGraphData
+				? `${sessionId}|${run?.runId || ''}|${fullscreen ? 'fs' : 'norm'}|${tasks.length}|${unmatchedWorkers.length}|${hasAuditLoop ? 1 : 0}|${Math.round(stageSize.w / 20)}x${Math.round(stageSize.h / 20)}`
+				: '';
+
+			useEffect(() => {
+				if (!hasGraphData || !autoFitKey) return;
+				if (autoFitKeyRef.current === autoFitKey) return;
+				const vpEl = viewportRef.current;
+				const vpW = vpEl?.clientWidth || stageSize.w;
+				const vpH = vpEl?.clientHeight || (fullscreen ? window.innerHeight - 28 : normalStageH);
+				if (vpW < 220 || vpH < 180) return;
+				autoFitKeyRef.current = autoFitKey;
+				setAnimating(false);
+				setView(computeFitTransform(vpW, vpH, layout.width, layout.height));
+			}, [hasGraphData, autoFitKey, stageSize.w, stageSize.h, fullscreen, normalStageH, layout.width, layout.height]);
+
 			if (isSubagentView) {
 				return h(
 					'div',
@@ -2118,7 +2409,6 @@ window.__ModuleLoader__.load({
 			const grillDone = Boolean(grill?.status === 'ready' || run?.plan);
 			const planDone = Boolean(run?.plan);
 			const confirmDone = Boolean(run && !['planning', 'awaiting_confirmation', 'failed', 'cancelled'].includes(run.phase));
-			const audits = Array.isArray(run?.audits) ? run.audits : [];
 			const latestAudit = audits.length > 0 ? audits[audits.length - 1] : null;
 			const auditState =
 				liveActivity?.kind === 'auditing'
@@ -2128,16 +2418,6 @@ window.__ModuleLoader__.load({
 						: latestAudit?.verdict === 'NEEDS_FIX'
 							? 'warn'
 							: 'idle';
-			const hasAuditLoop = audits.length > 0 || liveActivity?.kind === 'auditing';
-
-			// Compute SVG DAG layout & transitively reduced dependency edges
-			const { reduced: reducedEdges, rawEdges } = reduceTransitiveEdges(tasks);
-			const layout = computeCommandGraphLayout({
-				canvasW: stageWidth,
-				sortedWaves,
-				unmatchedWorkers,
-				hasAuditLoop,
-			});
 			const lineageSet = hoveredTaskId ? computeLineageSet(hoveredTaskId, rawEdges) : null;
 
 			// Identify Wave-root nodes (nodes with no incoming reduced edge) for Lead fan-out curves
@@ -2182,119 +2462,122 @@ window.__ModuleLoader__.load({
 			if (hasAnyCost && swarmCostUsd > 0) swarmTotalParts.push(formatCnyFromUsd(swarmCostUsd));
 			if (hasAnySteps && swarmSteps > 0) swarmTotalParts.push(`${swarmSteps} 步`);
 
-			return h(
-				'div',
-				{ className: 'dsh-ap_cmdWrap' },
-				h(
-					'div',
-					{ className: 'dsh-ap_cmdInner' },
-					// ── Compact Single-Row Top Bar ──
+			const zoomPct = Math.round(view.zoom * 100);
+			const gridStep = Math.max(10, Math.round(20 * view.zoom * 10) / 10);
+
+			const graphStageEl = h(
+				'section',
+				{
+					ref: stageRef,
+					className: 'dsh-ap_graphCard',
+					'data-fullscreen': fullscreen ? 'true' : 'false',
+					style: {
+						height: fullscreen ? undefined : `${normalStageH}px`,
+						backgroundSize: `${gridStep}px ${gridStep}px`,
+						backgroundPosition: `${Math.round(view.x)}px ${Math.round(view.y)}px`,
+					},
+				},
+				// Fullscreen compact top-left title pill
+				fullscreen &&
 					h(
 						'div',
-						{ className: 'dsh-ap_cmdTop' },
-						h(
-							'div',
-							{ className: 'dsh-ap_cmdTitleGroup' },
-							h('span', { className: 'dsh-ap_cmdTitle' }, '🧭 AGY 领航全景'),
-							h('span', { className: 'dsh-ap_badge', 'data-tone': phaseMeta.tone }, phaseMeta.label),
-							run?.plan?.execution_mode &&
-								h(
-									'span',
-									{ className: 'dsh-ap_badge', 'data-tone': run.plan.execution_mode === 'swarm_parallel' ? 'blue' : 'amber' },
-									run.plan.execution_mode === 'swarm_parallel' ? '⚡ 蜂群并发' : '⛓️ 串行',
-								),
-							run?.plan?.risk_level &&
-								h(
-									'span',
-									{
-										className: 'dsh-ap_badge',
-										'data-tone': run.plan.risk_level === 'high' ? 'red' : run.plan.risk_level === 'medium' ? 'amber' : 'green',
-									},
-									`风险 ${run.plan.risk_level.toUpperCase()}`,
-								),
-							swarmTotalParts.length > 0 &&
-								h('span', { className: 'dsh-ap_badge', title: '主控 + 全体 DSH 蜂群子 Agent 累计消耗' }, `总计 ${swarmTotalParts.join(' · ')}`),
-							recentRuns.length > 1 &&
-								h(
-									'select',
-									{
-										className: 'dsh-ap_runSelect',
-										value: run?.runId || '',
-										'aria-label': '切换领航任务记录',
-										onChange: (e) => {
-											const nextId = e.target.value;
-											setSelectedRunId(nextId);
-											fetchOverview(nextId);
-										},
-									},
-									recentRuns.map((r) => h('option', { key: r.runId, value: r.runId }, `${r.runId} [${r.phase}]`)),
-								),
-						),
-						h(
-							'div',
-							{ className: 'dsh-ap_cmdActions' },
-							geminiGroup &&
-								(geminiGroup.buckets || []).map((b) => {
-									const pct = Number.isFinite(b.remainingPercent) ? b.remainingPercent : 0;
-									return h(
-										'span',
-										{ key: b.id || b.window, className: 'dsh-ap_badge', title: 'AGY Gemini 剩余配额' },
-										b.window === '5h' ? '5h ' : '周 ',
-										h('strong', { style: { color: barColor(pct) } }, `${pct}%`),
-									);
-								}),
-							fleetBridge.available && fleetBridge.unsyncedCount > 0
-								? h(
-										'button',
-										{
-											type: 'button',
-											className: 'dsh-ap_syncBtn',
-											disabled: syncing,
-											onClick: handleSyncFleet,
-										},
-										syncing ? '正在同步...' : `✦ 同步进原生「编队」 (+${fleetBridge.unsyncedCount})`,
-									)
-								: (fleetBridge.syncedCount > 0 || agyShadowsLive.length > 0) &&
-									h(
-										'span',
-										{ className: 'dsh-ap_badge', 'data-tone': 'green' },
-										`✓ 原生编队已入编 ${Math.max(fleetBridge.syncedCount, agyShadowsLive.length)} 节点`,
-									),
-							h(
-								'button',
-								{
-									type: 'button',
-									className: 'dsh-ap_ghostBtn',
-									onClick: () => {
-										fetchOverview('');
-										fetchQuota(true);
-										try {
-											const svc = hostCtx?.get?.('sessions');
-											if (typeof svc?.refreshSubagents === 'function' && sessionId) {
-												svc.refreshSubagents(sessionId).catch(() => {});
-											}
-										} catch {
-											// Optional
-										}
-									},
-								},
-								'↻ 刷新',
-							),
-						),
+						{ className: 'dsh-ap_fsHeader' },
+						h('span', null, '🧭 AGY 领航全景'),
+						h('span', { className: 'dsh-ap_badge', 'data-tone': phaseMeta.tone }, phaseMeta.label),
+						swarmTotalParts.length > 0 && h('span', { className: 'dsh-ap_badge' }, `总计 ${swarmTotalParts.join(' · ')}`),
 					),
 
-					toast && h('div', { className: 'dsh-ap_toast', 'data-err': toast.err ? 'true' : 'false' }, toast.text),
-
-					// ── Unified War-Room SVG DAG Topology Stage ──
+				// Floating Zoom / Fit / Fullscreen HUD (top-right)
+				h(
+					'div',
+					{ className: 'dsh-ap_hud', role: 'toolbar', 'aria-label': '画布缩放与视图控制' },
 					h(
-						'section',
-						{ ref: stageRef, className: 'dsh-ap_graphCard' },
-						h(
-							'div',
-							{
-								className: 'dsh-ap_canvas',
-								style: { width: `${layout.width}px`, height: `${layout.height}px` },
+						'button',
+						{
+							type: 'button',
+							className: 'dsh-ap_hudBtn',
+							title: '缩小 (⌘/Ctrl + 滚轮)',
+							'aria-label': '缩小',
+							onClick: () => zoomByStep(1 / 1.18),
+						},
+						'−',
+					),
+					h(
+						'button',
+						{
+							type: 'button',
+							className: 'dsh-ap_hudBtn',
+							'data-active': Math.abs(view.zoom - 1) < 0.02 ? 'true' : 'false',
+							title: '点击恢复 100% 原始尺寸',
+							onClick: () => resetTo100(true),
+						},
+						`${zoomPct}%`,
+					),
+					h(
+						'button',
+						{
+							type: 'button',
+							className: 'dsh-ap_hudBtn',
+							title: '放大 (⌘/Ctrl + 滚轮)',
+							'aria-label': '放大',
+							onClick: () => zoomByStep(1.18),
+						},
+						'+',
+					),
+					h('span', { className: 'dsh-ap_hudSep', 'aria-hidden': 'true' }),
+					h(
+						'button',
+						{
+							type: 'button',
+							className: 'dsh-ap_hudBtn',
+							title: '一键将全量波次适配进当前一屏',
+							onClick: () => fitToView(true),
+						},
+						'⊡ 适配全貌',
+					),
+					h(
+						'button',
+						{
+							type: 'button',
+							className: 'dsh-ap_hudBtn',
+							'data-active': fullscreen ? 'true' : 'false',
+							title: fullscreen ? '退出全屏战情室 (Esc)' : '全屏战情室视图 (Esc 退出)',
+							onClick: () => setFullscreen((v) => !v),
+						},
+						fullscreen ? '✕ 退出全屏' : '⛶ 全屏',
+					),
+				),
+
+				// Subtle bottom-left gesture hint
+				h(
+					'div',
+					{ className: 'dsh-ap_canvasHint' },
+					fullscreen
+						? '拖拽或双指滑动平移 · 双指捏合 / ⌘+滚轮 缩放 · 双击切换 100% · Esc 退出'
+						: '拖拽平移 · 双指捏合 / ⌘+滚轮 缩放 · 双击切换全貌/100%',
+				),
+
+				// Interactive Pan & Zoom Viewport
+				h(
+					'div',
+					{
+						ref: viewportRef,
+						className: 'dsh-ap_viewport',
+						'data-dragging': isDragging ? 'true' : 'false',
+						onPointerDown: handleViewportPointerDown,
+						onDoubleClick: handleViewportDoubleClick,
+					},
+					h(
+						'div',
+						{
+							className: 'dsh-ap_canvas',
+							style: {
+								width: `${layout.width}px`,
+								height: `${layout.height}px`,
+								transform: `translate3d(${view.x}px, ${view.y}px, 0) scale(${view.zoom})`,
+								transition: animating ? 'transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1)' : 'none',
 							},
+						},
 							// ── SVG Edge Layer ──
 							h(
 								'svg',
@@ -2519,7 +2802,10 @@ window.__ModuleLoader__.load({
 													{
 														type: 'button',
 														className: 'dsh-ap_miniBtn',
-														onClick: () => openSessionInWorkspace(hostCtx, shadowByRole.grill.id),
+														onClick: () => {
+															setFullscreen(false);
+															openSessionInWorkspace(hostCtx, shadowByRole.grill.id);
+														},
 													},
 													'轨迹 ↗',
 												),
@@ -2562,7 +2848,10 @@ window.__ModuleLoader__.load({
 													{
 														type: 'button',
 														className: 'dsh-ap_miniBtn',
-														onClick: () => openSessionInWorkspace(hostCtx, shadowByRole.architect.id),
+														onClick: () => {
+															setFullscreen(false);
+															openSessionInWorkspace(hostCtx, shadowByRole.architect.id);
+														},
 													},
 													'轨迹 ↗',
 												),
@@ -2639,7 +2928,10 @@ window.__ModuleLoader__.load({
 														key: sh.id,
 														type: 'button',
 														className: 'dsh-ap_miniBtn',
-														onClick: () => openSessionInWorkspace(hostCtx, sh.id),
+														onClick: () => {
+															setFullscreen(false);
+															openSessionInWorkspace(hostCtx, sh.id);
+														},
 													},
 													`R${sh.round || 1} ↗`,
 												),
@@ -2790,7 +3082,13 @@ window.__ModuleLoader__.load({
 										title: `${pos.id} · ${titleText}${owned.length ? `\n负责文件：${owned.join(', ')}` : ''}${deps.length ? `\n前置依赖：${deps.join(', ')}` : ''}`,
 										onMouseEnter: isExtra ? undefined : () => setHoveredTaskId(pos.id),
 										onMouseLeave: isExtra ? undefined : () => setHoveredTaskId((cur) => (cur === pos.id ? null : cur)),
-										onClick: matched ? () => openSessionInWorkspace(hostCtx, matched.id) : undefined,
+										onClick: matched
+											? () => {
+													if (Date.now() < suppressClickUntilRef.current) return;
+													setFullscreen(false);
+													openSessionInWorkspace(hostCtx, matched.id);
+												}
+											: undefined,
 										onKeyDown: matched
 											? (e) => {
 													if (e.key === 'Enter' || e.key === ' ') {
@@ -2877,6 +3175,130 @@ window.__ModuleLoader__.load({
 								),
 						),
 					),
+				);
+
+			return h(
+				'div',
+				{ ref: wrapRef, className: 'dsh-ap_cmdWrap' },
+				h(
+					'div',
+					{ className: 'dsh-ap_cmdInner' },
+					// ── Compact Single-Row Top Bar ──
+					h(
+						'div',
+						{ className: 'dsh-ap_cmdTop' },
+						h(
+							'div',
+							{ className: 'dsh-ap_cmdTitleGroup' },
+							h('span', { className: 'dsh-ap_cmdTitle' }, '🧭 AGY 领航全景'),
+							h('span', { className: 'dsh-ap_badge', 'data-tone': phaseMeta.tone }, phaseMeta.label),
+							run?.plan?.execution_mode &&
+								h(
+									'span',
+									{ className: 'dsh-ap_badge', 'data-tone': run.plan.execution_mode === 'swarm_parallel' ? 'blue' : 'amber' },
+									run.plan.execution_mode === 'swarm_parallel' ? '⚡ 蜂群并发' : '⛓️ 串行',
+								),
+							run?.plan?.risk_level &&
+								h(
+									'span',
+									{
+										className: 'dsh-ap_badge',
+										'data-tone': run.plan.risk_level === 'high' ? 'red' : run.plan.risk_level === 'medium' ? 'amber' : 'green',
+									},
+									`风险 ${run.plan.risk_level.toUpperCase()}`,
+								),
+							swarmTotalParts.length > 0 &&
+								h('span', { className: 'dsh-ap_badge', title: '主控 + 全体 DSH 蜂群子 Agent 累计消耗' }, `总计 ${swarmTotalParts.join(' · ')}`),
+							recentRuns.length > 1 &&
+								h(
+									'select',
+									{
+										className: 'dsh-ap_runSelect',
+										value: run?.runId || '',
+										'aria-label': '切换领航任务记录',
+										onChange: (e) => {
+											const nextId = e.target.value;
+											setSelectedRunId(nextId);
+											fetchOverview(nextId);
+										},
+									},
+									recentRuns.map((r) => h('option', { key: r.runId, value: r.runId }, `${r.runId} [${r.phase}]`)),
+								),
+						),
+						h(
+							'div',
+							{ className: 'dsh-ap_cmdActions' },
+							geminiGroup &&
+								(geminiGroup.buckets || []).map((b) => {
+									const pct = Number.isFinite(b.remainingPercent) ? b.remainingPercent : 0;
+									return h(
+										'span',
+										{ key: b.id || b.window, className: 'dsh-ap_badge', title: 'AGY Gemini 剩余配额' },
+										b.window === '5h' ? '5h ' : '周 ',
+										h('strong', { style: { color: barColor(pct) } }, `${pct}%`),
+									);
+								}),
+							fleetBridge.available && fleetBridge.unsyncedCount > 0
+								? h(
+										'button',
+										{
+											type: 'button',
+											className: 'dsh-ap_syncBtn',
+											disabled: syncing,
+											onClick: handleSyncFleet,
+										},
+										syncing ? '正在同步...' : `✦ 同步进原生「编队」 (+${fleetBridge.unsyncedCount})`,
+									)
+								: (fleetBridge.syncedCount > 0 || agyShadowsLive.length > 0) &&
+									h(
+										'span',
+										{ className: 'dsh-ap_badge', 'data-tone': 'green' },
+										`✓ 原生编队已入编 ${Math.max(fleetBridge.syncedCount, agyShadowsLive.length)} 节点`,
+									),
+							h(
+								'button',
+								{
+									type: 'button',
+									className: 'dsh-ap_ghostBtn',
+									onClick: () => {
+										fetchOverview('');
+										fetchQuota(true);
+										try {
+											const svc = hostCtx?.get?.('sessions');
+											if (typeof svc?.refreshSubagents === 'function' && sessionId) {
+												svc.refreshSubagents(sessionId).catch(() => {});
+											}
+										} catch {
+											// Optional
+										}
+									},
+								},
+								'↻ 刷新',
+							),
+						),
+					),
+
+					toast && h('div', { className: 'dsh-ap_toast', 'data-err': toast.err ? 'true' : 'false' }, toast.text),
+
+					// ── Unified Interactive War-Room SVG DAG Topology Stage (inline or fullscreen portal) ──
+					fullscreen && createPortal && typeof document !== 'undefined' && document.body
+						? [
+								h('div', { key: 'fs-placeholder', style: { height: `${normalStageH}px` } }),
+								createPortal(
+									h(
+										'div',
+										{
+											className: 'dsh-ap_fsBackdrop',
+											onClick: (e) => {
+												if (e.target === e.currentTarget) setFullscreen(false);
+											},
+										},
+										graphStageEl,
+									),
+									document.body,
+								),
+							]
+						: graphStageEl,
 
 					// ── Optional Expanded Summary Box ──
 					showSummaryBox &&
