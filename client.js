@@ -1,5 +1,5 @@
 /**
- * dsh-agy-pilot — Browser half v0.6.2.
+ * dsh-agy-pilot — Browser half v0.6.3.
  *
  * - Compact self-explanatory rounded-rectangle button in `conversation.input.right`:
  *   `AGY 领航 · 关` / `AGY 领航 · 确认` / `AGY 领航 · 全自动⚡` (and live elapsed
@@ -1606,12 +1606,13 @@ window.__ModuleLoader__.load({
 		}
 
 		function computeCommandGraphLayout({ canvasW, sortedWaves, unmatchedWorkers, hasAuditLoop }) {
-			const railW = 48;
+			const hasExtraDispatch = sortedWaves.length > 0 && unmatchedWorkers.length > 0;
+			const railW = hasExtraDispatch ? 62 : 48;
 			const loopW = hasAuditLoop ? 54 : 14;
 			const gapX = 18;
 			const maxPerRow = 6;
 
-			// Build unified wave rows (planned waves + optional unmatched workers wave)
+			// Build unified wave rows (planned waves + optional appended/rework workers wave)
 			const waveGroups = sortedWaves.map(([waveNum, waveTasks]) => ({
 				key: `wave-${waveNum}`,
 				label: `W${waveNum}`,
@@ -1628,9 +1629,9 @@ window.__ModuleLoader__.load({
 				const extraNum = (sortedWaves.length > 0 ? sortedWaves[sortedWaves.length - 1][0] : 0) + 1;
 				waveGroups.push({
 					key: 'wave-extra',
-					label: sortedWaves.length > 0 ? '附加' : 'W1',
+					label: sortedWaves.length > 0 ? '追加' : 'W1',
 					waveNum: extraNum,
-					color: '#64748b',
+					color: '#06b6d4',
 					items: unmatchedWorkers.map((w, idx) => ({
 						id: `EXTRA-${idx + 1}`,
 						kind: 'extra',
@@ -1750,6 +1751,40 @@ window.__ModuleLoader__.load({
 				};
 			}
 
+			// Compute left-gutter command branch from Lead -> dynamically appended workers (e.g. T7 / rework)
+			const extraEdges = [];
+			if (hasExtraDispatch) {
+				const extraGrp = waveGroups.find((g) => g.key === 'wave-extra');
+				if (extraGrp && extraGrp.items.length > 0) {
+					const gutterX = 52;
+					const leadExitX = lead.x;
+					const leadExitY = lead.y + Math.round(lead.h * 0.62);
+					const r = 12;
+					for (const it of extraGrp.items) {
+						const pos = nodePos.get(it.id);
+						if (!pos) continue;
+						const busY = pos.y - 16;
+						const pathD = [
+							`M ${leadExitX} ${leadExitY}`,
+							`L ${gutterX + r} ${leadExitY}`,
+							`Q ${gutterX} ${leadExitY} ${gutterX} ${leadExitY + r}`,
+							`L ${gutterX} ${busY - r}`,
+							`Q ${gutterX} ${busY} ${gutterX + r} ${busY}`,
+							`L ${pos.cx - r} ${busY}`,
+							`Q ${pos.cx} ${busY} ${pos.cx} ${busY + r}`,
+							`L ${pos.cx} ${pos.y}`,
+						].join(' ');
+						extraEdges.push({
+							id: it.id,
+							pathD,
+							targetX: pos.cx,
+							targetY: pos.y,
+							running: Boolean(it.worker?.running),
+						});
+					}
+				}
+			}
+
 			return {
 				width: graphW,
 				height,
@@ -1760,6 +1795,7 @@ window.__ModuleLoader__.load({
 				waveRails,
 				waveGroups,
 				auditArc,
+				extraEdges,
 			};
 		}
 
@@ -1819,6 +1855,7 @@ window.__ModuleLoader__.load({
 			const [showAuditDetails, setShowAuditDetails] = useState(false);
 			const [hoveredTaskId, setHoveredTaskId] = useState(null);
 			const [workerHeads, setWorkerHeads] = useState({});
+			const [livePollTick, setLivePollTick] = useState(0);
 			const [nowMs, setNowMs] = useState(() => Date.now());
 			const [sessionsSnap, setSessionsSnap] = useState(() => readSessionsSnapshot(hostCtx));
 			const [wrapSize, setWrapSize] = useState(() => ({
@@ -2113,15 +2150,29 @@ window.__ModuleLoader__.load({
 				setHoveredTaskId(null);
 				fetchOverview('');
 				fetchQuota(false);
+				let tickCount = 0;
 				const poll = setInterval(() => {
 					if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+					tickCount += 1;
 					fetchOverview('');
+					// Periodically hydrate newly spawned/running subagents & live metrics (~5s cadence)
+					if (tickCount % 2 === 0) {
+						try {
+							const svc = hostCtx?.get?.('sessions');
+							if (typeof svc?.refreshSubagents === 'function' && sessionId) {
+								svc.refreshSubagents(sessionId).catch(() => {});
+							}
+						} catch {
+							// Optional
+						}
+						if (mountedRef.current) setLivePollTick((v) => v + 1);
+					}
 				}, 2500);
 				return () => {
 					mountedRef.current = false;
 					clearInterval(poll);
 				};
-			}, [sessionId, fetchOverview, fetchQuota]);
+			}, [sessionId, hostCtx, fetchOverview, fetchQuota]);
 
 			const liveActivity = overview?.liveActivity || null;
 			useEffect(() => {
@@ -2184,13 +2235,15 @@ window.__ModuleLoader__.load({
 			const recentRuns = Array.isArray(overview?.recentRuns) ? overview.recentRuns : [];
 			const fleetBridge = overview?.fleetBridge || { available: false, unsyncedCount: 0, syncedCount: 0 };
 
-			// Build child short-name lookup from parent subagentCatalog projection
+			// Build child short-name and label lookup from parent subagentCatalog projection
 			const catalogNameById = new Map();
+			const catalogLabelById = new Map();
 			const rawCatalog = currentSummary?.projectionValues?.subagentCatalog;
 			if (Array.isArray(rawCatalog)) {
 				for (const item of rawCatalog) {
-					if (item && typeof item.id === 'string' && typeof item.name === 'string' && item.name) {
-						catalogNameById.set(item.id, item.name);
+					if (item && typeof item.id === 'string') {
+						if (typeof item.name === 'string' && item.name) catalogNameById.set(item.id, item.name);
+						if (typeof item.label === 'string' && item.label) catalogLabelById.set(item.id, item.label);
 					}
 				}
 			}
@@ -2209,7 +2262,14 @@ window.__ModuleLoader__.load({
 
 			// Optionally hydrate rich lead + worker metrics (tokens, ¥ cost, steps, duration, context %)
 			// from @local/dsh-context's warm cache when installed (fails silently if absent).
-			const metricsIdsKey = [sessionId, ...dshWorkers.map((w) => `${w.id}:${w.updatedAt || 0}`)].filter(Boolean).join(',');
+			const hasActiveExecution = Boolean(
+				currentSummary?.running ||
+					dshWorkers.some((w) => w.running) ||
+					run?.phase === 'executing' ||
+					run?.phase === 'needs_fix',
+			);
+			const metricsIdsKey = [sessionId, ...dshWorkers.map((w) => `${w.id}:${w.updatedAt || 0}:${w.running ? 1 : 0}`)].filter(Boolean).join(',');
+			const metricsLiveEpoch = hasActiveExecution ? livePollTick : 0;
 			useEffect(() => {
 				if (!metricsIdsKey) return undefined;
 				const ids = [sessionId, ...dshWorkers.map((w) => w.id)].filter(Boolean);
@@ -2244,19 +2304,25 @@ window.__ModuleLoader__.load({
 				return () => {
 					cancelled = true;
 				};
-			}, [metricsIdsKey]);
+			}, [metricsIdsKey, metricsLiveEpoch]);
 
 			const tasks = Array.isArray(run?.plan?.tasks) ? run.plan.tasks : [];
+			const plannedTaskIds = new Set(tasks.map((t) => String(t.id || '').toUpperCase()).filter(Boolean));
 			const workerByTag = new Map();
 			const unmatchedWorkers = [];
+			const workerTagById = new Map();
 			for (const w of dshWorkers) {
 				const catName = catalogNameById.get(w.id) || '';
+				const catLabel = catalogLabelById.get(w.id) || '';
+				const subLabel = w.projectionValues?.subagent?.label || w.projections?.subagent?.label || '';
 				const tag =
 					extractTaskTag(catName) ||
+					extractTaskTag(catLabel) ||
+					extractTaskTag(subLabel) ||
 					extractTaskTag(w.title) ||
-					extractTaskTag(w.displayTitle) ||
-					extractTaskTag(w.projections?.subagent?.label);
-				if (tag && !workerByTag.has(tag)) {
+					extractTaskTag(w.displayTitle);
+				if (tag) workerTagById.set(w.id, tag);
+				if (tag && plannedTaskIds.has(tag) && !workerByTag.has(tag)) {
 					workerByTag.set(tag, w);
 				} else {
 					unmatchedWorkers.push(w);
@@ -2680,6 +2746,31 @@ window.__ModuleLoader__.load({
 									);
 								}),
 
+								// Left-Gutter Command Dispatch Curves (Lead -> Appended / Follow-up Subagents e.g. T7)
+								Array.isArray(layout.extraEdges) &&
+									layout.extraEdges.map((ee) =>
+										h(
+											'g',
+											{ key: `extra-edge-${ee.id}` },
+											h('path', {
+												d: ee.pathD,
+												fill: 'none',
+												stroke: '#06b6d4',
+												strokeWidth: ee.running ? 2.1 : 1.65,
+												strokeOpacity: lineageSet ? 0.25 : 0.78,
+												strokeDasharray: '5 4',
+												className: ee.running ? 'dsh-ap_edge dsh-ap_flowEdge' : 'dsh-ap_edge',
+											}),
+											h('circle', {
+												cx: ee.targetX,
+												cy: ee.targetY,
+												r: 2.8,
+												fill: '#06b6d4',
+												fillOpacity: lineageSet ? 0.3 : 0.9,
+											}),
+										),
+									),
+
 								// Closed-Loop Right-Margin Audit Feedback Arc
 								layout.auditArc &&
 									h('path', {
@@ -3059,7 +3150,15 @@ window.__ModuleLoader__.load({
 								}
 
 								const deps = Array.isArray(task?.depends_on) ? task.depends_on : [];
-								const titleText = isExtra ? matched.title || matched.displayTitle || matched.id : task.title;
+								const extraBadge = isExtra ? workerTagById.get(matched?.id) || '追加' : task.id;
+								const titleText = isExtra
+									? catalogLabelById.get(matched?.id) ||
+										matched?.projectionValues?.subagent?.label ||
+										matched?.projections?.subagent?.label ||
+										matched?.title ||
+										matched?.displayTitle ||
+										matched?.id
+									: task.title;
 
 								return h(
 									'div',
@@ -3079,7 +3178,7 @@ window.__ModuleLoader__.load({
 											height: `${pos.h}px`,
 											borderTopColor: pos.color,
 										},
-										title: `${pos.id} · ${titleText}${owned.length ? `\n负责文件：${owned.join(', ')}` : ''}${deps.length ? `\n前置依赖：${deps.join(', ')}` : ''}`,
+										title: `${extraBadge} · ${titleText}${owned.length ? `\n负责文件：${owned.join(', ')}` : ''}${deps.length ? `\n前置依赖：${deps.join(', ')}` : ''}`,
 										onMouseEnter: isExtra ? undefined : () => setHoveredTaskId(pos.id),
 										onMouseLeave: isExtra ? undefined : () => setHoveredTaskId((cur) => (cur === pos.id ? null : cur)),
 										onClick: matched
@@ -3110,7 +3209,7 @@ window.__ModuleLoader__.load({
 													className: 'dsh-ap_dagId',
 													style: { background: hexToRgba(pos.color, 0.14), color: pos.color },
 												},
-												isExtra ? 'SUB' : task.id,
+												extraBadge,
 											),
 											h('span', { className: 'dsh-ap_dagAgent' }, agentShortName),
 										),
