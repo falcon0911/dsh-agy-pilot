@@ -2544,22 +2544,27 @@ window.__ModuleLoader__.load({
 				let cancelled = false;
 				(async () => {
 					try {
-						const res = await fetch('/api/dsh-context/heads', {
-							method: 'POST',
-							credentials: 'same-origin',
-							headers: { 'Content-Type': 'application/json' },
-							body: JSON.stringify({ ids }),
-						});
-						if (!res.ok || cancelled) return;
-						const raw = await res.json();
-						const table = raw && typeof raw === 'object' ? (raw.value || raw.heads || raw.data || raw) : null;
-						if (!table || typeof table !== 'object' || cancelled) return;
 						const next = {};
-						for (const id of ids) {
-							const entry = table[id];
-							if (entry && typeof entry === 'object') {
-								const head = entry.head && typeof entry.head === 'object' ? entry.head : entry;
-								if (head && typeof head === 'object') next[id] = head;
+						// Chunk into batches of <= 64 to respect dsh-context's MAX_HEAD_IDS = 64 limit on mega-swarms
+						for (let i = 0; i < ids.length; i += 64) {
+							if (cancelled) return;
+							const chunk = ids.slice(i, i + 64);
+							const res = await fetch('/api/dsh-context/heads', {
+								method: 'POST',
+								credentials: 'same-origin',
+								headers: { 'Content-Type': 'application/json' },
+								body: JSON.stringify({ ids: chunk }),
+							});
+							if (!res.ok || cancelled) continue;
+							const raw = await res.json();
+							const table = raw && typeof raw === 'object' ? (raw.value || raw.heads || raw.data || raw) : null;
+							if (!table || typeof table !== 'object' || cancelled) continue;
+							for (const id of chunk) {
+								const entry = table[id];
+								if (entry && typeof entry === 'object') {
+									const head = entry.head && typeof entry.head === 'object' ? entry.head : entry;
+									if (head && typeof head === 'object') next[id] = head;
+								}
 							}
 						}
 						if (Object.keys(next).length > 0 && mountedRef.current) {
@@ -2889,7 +2894,10 @@ window.__ModuleLoader__.load({
 						? `终审 R${latestAudit.round} ${latestAudit.verdict}${Number.isFinite(latestAudit.score) ? ` · ${latestAudit.score}` : ''}`
 						: '终审回传';
 
-			const shortDir = String(run?.workDir || run?.originCwd || currentSummary?.cwd || '').replace(/^\/Users\/[^/]+/, '~');
+			const shortDir = String(run?.workDir || run?.originCwd || currentSummary?.cwd || '').replace(
+				/^(?:\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)/,
+				'~',
+			);
 			const leadMetricParts = [];
 			if (leadMetrics.tokens > 0) leadMetricParts.push(formatCompactTokens(leadMetrics.tokens));
 			if (leadMetrics.costUsd !== null) leadMetricParts.push(formatCnyFromUsd(leadMetrics.costUsd));

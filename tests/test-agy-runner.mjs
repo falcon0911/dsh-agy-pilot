@@ -3,7 +3,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildAgyEnv, extractJsonFallback, parseAgyModelsOutput, parseAgyUsageOutput, runAgyPlan, runAgyAudit } from '../lib/agy-runner.mjs';
+import {
+  buildAgyEnv,
+  buildAgySpawnSpec,
+  buildReadOnlySettings,
+  extractJsonFallback,
+  parseAgyModelsOutput,
+  parseAgyUsageOutput,
+  resolveAgyBin,
+  runAgyAudit,
+  runAgyPlan,
+} from '../lib/agy-runner.mjs';
 
 function makeFakeAgyScript(dir, scriptBody) {
   const file = path.join(dir, 'fake-agy');
@@ -30,14 +40,29 @@ test('extractJsonFallback parses fenced and trailing JSON blocks', () => {
   assert.deepEqual(extractJsonFallback('Prefix text {"verdict":"PASS","score":95}'), { verdict: 'PASS', score: 95 });
 });
 
-test('runAgyPlan streams progress, strips SSH env, and parses structured_output', async () => {
+test('runAgyPlan streams progress, delivers prompt over stream-json stdin, strips SSH env, and parses structured_output', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-runner-test-'));
   try {
     const fakeBin = makeFakeAgyScript(tmpDir, `
+      const fs = require('node:fs');
       const args = process.argv.slice(2);
       if (process.env.SSH_CONNECTION || process.env.SSH_CLIENT || process.env.SSH_TTY) {
         process.stderr.write('SSH env leaked!\\n');
         process.exit(2);
+      }
+      if (!args.includes('--input-format') || args[args.indexOf('--input-format') + 1] !== 'stream-json') {
+        process.stderr.write('Missing --input-format stream-json\\n');
+        process.exit(3);
+      }
+      if (args.includes('-p')) {
+        process.stderr.write('Prompt should be sent via stdin, not -p argv!\\n');
+        process.exit(4);
+      }
+      const stdinRaw = fs.readFileSync(0, 'utf8').trim();
+      const inputObj = JSON.parse(stdinRaw);
+      if (inputObj.event !== 'user' || !String(inputObj.message?.content || '').includes('Test plan')) {
+        process.stderr.write('Invalid stream-json stdin payload: ' + stdinRaw + '\\n');
+        process.exit(5);
       }
       console.log(JSON.stringify({ event: 'init', conversation_id: 'conv-plan-1' }));
       console.log(JSON.stringify({ event: 'step_update', step_update: { conversation_id: 'conv-plan-1', step_type: 'tool', state: 'ACTIVE', tool_name: 'list_dir', tool_info: { parameters: { Path: '/repo' } } } }));
@@ -194,4 +219,87 @@ test('parseAgyModelsOutput groups model families and sorts reasoning efforts low
   assert.deepEqual(opus.efforts.map((e) => e.effort), ['low', 'high']);
   const orch = parsed.families.find((f) => f.familyId === 'gemini-pro-orchestrator-neon');
   assert.equal(orch.efforts[0].effort, 'default');
+});
+
+test('Windows native compatibility: resolveAgyBin, buildAgyEnv, buildAgySpawnSpec, and read-only deny list', () => {
+  const winHome = 'C:\\Users\\alice';
+  const winLocalAppData = 'C:\\Users\\alice\\AppData\\Local';
+  const existing = new Set([
+    'C:\\Users\\alice\\AppData\\Local\\agy\\bin\\agy.exe',
+    'C:\\Users\\alice\\custom\\agy.cmd',
+    'C:\\Tools\\agy.cmd',
+  ]);
+  const existsSync = (p) => existing.has(p);
+
+  // 1. Auto-discovers official Windows PowerShell installer path (%LOCALAPPDATA%\\agy\\bin\\agy.exe)
+  assert.equal(
+    resolveAgyBin('', {
+      platform: 'win32',
+      homedir: winHome,
+      env: { LOCALAPPDATA: winLocalAppData, Path: 'C:\\Windows\\System32;C:\\Tools' },
+      existsSync,
+    }),
+    'C:\\Users\\alice\\AppData\\Local\\agy\\bin\\agy.exe',
+  );
+
+  // 2. Falls back to PATH .cmd shim when official dir doesn't have agy.exe
+  assert.equal(
+    resolveAgyBin('', {
+      platform: 'win32',
+      homedir: winHome,
+      env: { LOCALAPPDATA: 'C:\\Missing', Path: 'C:\\Windows\\System32;C:\\Tools' },
+      existsSync,
+    }),
+    'C:\\Tools\\agy.cmd',
+  );
+
+  // 3. Configured path without extension resolves .cmd and expands ~\\
+  assert.equal(
+    resolveAgyBin('~\\custom\\agy', {
+      platform: 'win32',
+      homedir: winHome,
+      env: {},
+      existsSync,
+    }),
+    'C:\\Users\\alice\\custom\\agy.cmd',
+  );
+
+  // 4. buildAgyEnv uses ';' delimiter, preserves existing 'Path' key casing without duplicate PATH, strips SSH_*
+  const winEnv = buildAgyEnv(
+    {
+      Path: 'C:\\Windows\\System32;C:\\Tools',
+      LOCALAPPDATA: winLocalAppData,
+      SSH_CONNECTION: '1.2.3.4 22',
+    },
+    { platform: 'win32', homedir: winHome },
+  );
+  assert.equal(winEnv.SSH_CONNECTION, undefined);
+  assert.equal(Object.prototype.hasOwnProperty.call(winEnv, 'PATH'), false);
+  assert.ok(winEnv.Path.startsWith('C:\\Users\\alice\\AppData\\Local\\agy\\bin;C:\\Users\\alice\\.local\\bin;C:\\Windows\\System32'));
+  assert.equal(winEnv.Path.includes(':C:\\'), false);
+
+  // 5. buildAgySpawnSpec spawns .exe directly (no cmd.exe), wraps .cmd safely via ComSpec /d /s /c
+  const exeSpec = buildAgySpawnSpec('C:\\Users\\alice\\AppData\\Local\\agy\\bin\\agy.exe', ['usage', '--json'], {
+    platform: 'win32',
+    env: { ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+  });
+  assert.equal(exeSpec.command, 'C:\\Users\\alice\\AppData\\Local\\agy\\bin\\agy.exe');
+  assert.deepEqual(exeSpec.args, ['usage', '--json']);
+  assert.equal(exeSpec.windowsVerbatimArguments, false);
+
+  const cmdSpec = buildAgySpawnSpec('C:\\Program Files\\agy\\agy.cmd', ['usage', '--json'], {
+    platform: 'win32',
+    env: { ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+  });
+  assert.equal(cmdSpec.command, 'C:\\Windows\\System32\\cmd.exe');
+  assert.equal(cmdSpec.args[0], '/d');
+  assert.equal(cmdSpec.args[2], '/c');
+  assert.equal(cmdSpec.windowsVerbatimArguments, true);
+  assert.match(cmdSpec.args[3], /"C:\\Program Files\\agy\\agy\.cmd" usage --json/);
+
+  // 6. Read-only deny rules include Windows destructive commands
+  const ro = buildReadOnlySettings('C:\\Users\\alice\\repo');
+  assert.ok(ro.permissions.deny.includes('command(del)'));
+  assert.ok(ro.permissions.deny.includes('command(Remove-Item)'));
+  assert.ok(ro.permissions.deny.includes('command(Set-Content)'));
 });

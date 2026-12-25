@@ -20,8 +20,8 @@ export const inject = ['tools', 'systemPrompt'];
 /** Live preferences exposed to DSH Settings (volatile) plus profile defaults. */
 export const Config = z.object({
   agyBin: z.string().default(DEFAULT_CONFIG.agyBin).volatile().description({
-    zh: 'agy CLI 可执行文件路径（留空自动查找 ~/.local/bin/agy）',
-    en: 'Path to the agy CLI binary (empty auto-detects ~/.local/bin/agy)',
+    zh: 'agy CLI 可执行文件路径（留空自动查找 ~/.local/bin/agy 或 Windows %LOCALAPPDATA%\\agy\\bin\\agy.exe）',
+    en: 'Path to the agy CLI binary (auto-detects ~/.local/bin/agy or Windows %LOCALAPPDATA%\\agy\\bin\\agy.exe when empty)',
   }),
   planModel: z.string().default(DEFAULT_CONFIG.planModel).volatile().description({
     zh: 'AGY 规划拆解阶段使用的模型 ID',

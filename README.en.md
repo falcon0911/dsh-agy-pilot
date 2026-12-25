@@ -85,6 +85,7 @@ Full top-down visibility across AGY and your DSH agent swarm with zero patches t
 ### 3. Security & Reliability by Design
 - **Strict Shared-Channel Authentication**: all HTTP endpoints (`/api/agy-pilot/state`, `/mode`, `/usage`, `/models`, `/overview`, `/sync-fleet`) register exclusively through DSH's `ctx.connection.fetch` — inheriting Harness authentication and Host/Origin checks with **zero loopback auth bypass** (unauthenticated calls return `HTTP 401`).
 - **Hard Read-Only Sandboxing for AGY**: every `agy -p` call passes a temporary `--settings` permission policy that allows read-only inspection while explicitly denying `write_file(<cwd>/**)` and mutating git/filesystem commands.
+- **Native Cross-Platform Support (macOS / Linux / WSL2 / Native Windows, v0.6.5)**: auto-detects the official Windows install path `%LOCALAPPDATA%\agy\bin\agy.exe` (preferring `.exe` over `.cmd`/`.bat`), uses platform-aware `PATH` delimiters (`;` / `:`) while preserving Windows `Path` casing, launches `.cmd` shims safely via `ComSpec` without Node 22/24 `EINVAL` or `DEP0190`, delivers arbitrarily large prompts/diffs via official `--input-format stream-json` over `stdin` (eliminating Windows 8KB/32KB command-line limits), and extends read-only command denies for Windows.
 - **SSH Auth Resilience**: strips `SSH_CONNECTION`, `SSH_CLIENT`, and `SSH_TTY` from `agy` subprocess environments so macOS Keychain OAuth stays reliable even when DSH or tests run over SSH.
 - **Atomic Persistence**: session modes, model preferences, grill transcripts, and run state are written atomically with `0600` permissions under `$DSH_HOME/agy-pilot/`.
 
@@ -110,11 +111,18 @@ A common question when integrating Google Antigravity (`agy`) with external orch
 
 1. **DeepSeek Harness (DSH)** `>= 0.3.0-rc.4` or `0.4.x` (Node.js `>= 22`)
 2. **Google Antigravity CLI (`agy`)** installed and authenticated on the same host as DSH:
-   ```bash
-   curl -fsSL https://antigravity.google/cli/install.sh | bash
-   agy login
-   agy login --status
-   ```
+   - **macOS / Linux / WSL2**:
+     ```bash
+     curl -fsSL https://antigravity.google/cli/install.sh | bash
+     agy login
+     agy login --status
+     ```
+   - **Native Windows (PowerShell)** (installs to `%LOCALAPPDATA%\agy\bin\agy.exe`, auto-detected in v0.6.5+):
+     ```powershell
+     irm https://antigravity.google/cli/install.ps1 | iex
+     agy login
+     agy login --status
+     ```
 
 ---
 
@@ -231,7 +239,7 @@ dsh-agy-pilot/
 │   ├── schemas.mjs         # JSON Schemas, DAG conflict separation, Markdown renderers
 │   ├── git-worktree.mjs    # Git repo track classifier, outer task worktree & diff collector
 │   └── state-store.mjs     # 0600 atomic persistence (modes, prefs, grills, runs)
-└── tests/                  # Zero-dependency unit tests using Node's built-in node:test (19 tests)
+└── tests/                  # Zero-dependency unit tests using Node's built-in node:test (20 tests)
 ```
 
 Run syntax checks and unit tests:

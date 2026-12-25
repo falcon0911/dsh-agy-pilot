@@ -85,6 +85,7 @@
 ### 3. 安全与工程护栏
 - **严格同源鉴权**：所有 Web API（`/api/agy-pilot/state`、`/mode`、`/usage`、`/models`、`/overview`、`/sync-fleet`）均注册在 DSH 原生 `ctx.connection.fetch` 共享连接通道上，**零 `isLoopbackRequest` 免鉴权绕过**，未鉴权请求一律 `HTTP 401`。
 - **只读规划与审计硬约束**：每次调用 `agy -p` 自动生成临时 `--settings` 权限文件，显式允许只读探查，同时**硬拒绝**对目标工作区的写入（`write_file(<cwd>/**)`）及变更类 git/fs 命令。
+- **全平台原生支持（macOS / Linux / WSL2 / Windows 原生，v0.6.5）**：自动识别官方 Windows 安装路径 `%LOCALAPPDATA%\agy\bin\agy.exe` 及 `.exe`/`.cmd` 优先级；跨平台 `PATH` 分隔符（`;` / `:`）与 Windows `Path` 大小写保护；统一通过官方 `--input-format stream-json` 经由 `stdin` 传输提示词与大段 `git diff`，彻底消除 Windows 8KB/32KB 命令行长度上限与 `cmd.exe` 转义问题，并同步覆盖 Windows 写/删只读护栏。
 - **SSH 环境防掉登**：调用 `agy` 子进程时自动剥离 `SSH_CONNECTION / SSH_CLIENT / SSH_TTY`，避免 macOS 下经 SSH 启动时无法读取 Keychain OAuth 凭据。
 - **原子落盘**：会话模式、模型偏好与任务运行记录均以 `0600` 权限原子写入 `$DSH_HOME/agy-pilot/`，不落盘任何明文密钥。
 
@@ -110,11 +111,18 @@
 
 1. **DeepSeek Harness（DSH）**：`>= 0.3.0-rc.4` 或 `0.4.x`（Node.js `>= 22`）
 2. **Google Antigravity CLI（`agy`）**：安装并与 DSH 运行在同一台主机上，并完成登录：
-   ```bash
-   curl -fsSL https://antigravity.google/cli/install.sh | bash
-   agy login
-   agy login --status
-   ```
+   - **macOS / Linux / WSL2**：
+     ```bash
+     curl -fsSL https://antigravity.google/cli/install.sh | bash
+     agy login
+     agy login --status
+     ```
+   - **Windows 原生（PowerShell）**（默认安装到 `%LOCALAPPDATA%\agy\bin\agy.exe`，v0.6.5 自动识别）：
+     ```powershell
+     irm https://antigravity.google/cli/install.ps1 | iex
+     agy login
+     agy login --status
+     ```
 
 ---
 
@@ -231,7 +239,7 @@ dsh-agy-pilot/
 │   ├── schemas.mjs         # JSON Schema 契约、DAG 冲突分离与 Markdown 渲染
 │   ├── git-worktree.mjs    # 双轨 Git 识别、外层任务 Worktree 与 Diff 采集
 │   └── state-store.mjs     # 0600 原子持久化（会话模式 / 偏好 / 任务与拷问记录）
-└── tests/                  # 基于 Node 原生 node:test 的单元测试套件（19 项测试）
+└── tests/                  # 基于 Node 原生 node:test 的单元测试套件（20 项测试）
 ```
 
 运行语法检查与单元测试（零外部依赖）：
