@@ -91,6 +91,13 @@ Full top-down visibility across AGY and your DSH agent swarm with zero patches t
 
 ---
 
+### 4. Reliability & Evidence Chain Hardening (v0.7.0)
+- **Hard Audit State Machine**: entry gates block invalid phases (`AUDIT_PHASE_BLOCKED`), finalized/cap re-audits (`AUDIT_ALREADY_FINALIZED` / `AUDIT_MAX_ROUNDS_REACHED`), and empty `verification_summary` (`VERIFICATION_SUMMARY_REQUIRED`), with explicit `force_re_audit=true` override; `maxReviewRounds` unified as total audit rounds including initial audit; host-side consistency downgrade for inconsistent `PASS` verdicts and deterministic `next_action`; audit failures roll back to `prevPhase` with structured `lastError`.
+- **Accurate Per-Round Wall Time, Abort Attribution & Observed Reads**: separates `wallDurationSeconds` from CLI cumulative `agyCumulativeDurationSeconds` (fixing `--resume` drift); unified `errorCode` (`PLUGIN_UNLOAD` / `CALLER_TIMEOUT` / `USER_ABORT` / `HARD_TIMEOUT` etc.); captures real `observedReadFiles` directly from `stream-json` tool events.
+- **Non-Git Manifest-First Baseline**: budget-guarded fingerprints & small text pre-images (5000 files / depth 8 / 3s / 64KB per file / 4MB pre-image / 50MB LRU cap) with sensitive/symlink/build exclusions and honest `manifest_only`/`partial` degradation; fixes `git_unborn_head` vs `not_a_git_repo` classification.
+- **Git Diff Evidence Chain v1**: explicit `git_error` without pretending no changes; 4-tier risk ordering + per-file independent truncation + dual tracked/untracked sensitive filtering + `0600` redacted full diff artifacts mounted into read-only paths; unified `read_file` hints.
+- **Dual Read-Only Policies & Post-Call Write Fingerprint**: `inspect_plus` (default, preserves `/grill-me` scripting depth) and `strict` (read-only allowlist per platform); scoped `read_file` to workspace + artifact paths with credential denies; before/after workspace write fingerprint detects unexpected mutations.
+
 ## Compliance & Account Safety
 
 A common question when integrating Google Antigravity (`agy`) with external orchestrators is whether it risks violating Google policies or triggering account suspension. `dsh-agy-pilot` is architected from day one to stay strictly aligned with the [Google Antigravity Terms of Service](https://antigravity.google/terms/):
@@ -218,8 +225,10 @@ Most preferences can be toggled live from the hover popover. Profile-level defau
     defaultGrillEngine: agy          # Default grill engine: agy | dsh
     maxGrillRounds: 5                # Max interview rounds (1-8)
     defaultConfirmBeforeExecute: true
-    maxReviewRounds: 2               # Max automatic rework rounds (1-5)
-    timeoutMs: 900000                # Single AGY invocation timeout (ms)
+    maxReviewRounds: 2               # Max total audit rounds including initial audit (1-5)
+    timeoutMs: 900000                # Single AGY invocation timeout (ms; use outer > 900000 if wrapped in run_code)
+    readOnlyPolicy: inspect_plus      # Read-only policy: inspect_plus (default) | strict
+    allowSshInspect: false           # Allow ssh/scp/rsync during read-only phases (default false)
     maxDiffChars: 45000              # Inline git diff cap sent to audit
 ```
 

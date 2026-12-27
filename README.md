@@ -91,6 +91,13 @@
 
 ---
 
+### 4. 工程可靠性与证据链加固（v0.7.0）
+- **入口硬状态机与轮次语义统一**： 在入口硬拦非法阶段（）、已完成/超轮次重审（ / ）与空 （）；支持显式  人工逃生； 统一为总审计轮数（含初审）； 自动校准  与 blocker/major/未过验收项的一致性并确定性派生 ；审计异常回滚保留原  并落盘结构化 。
+- **真实单轮挂钟耗时、取消归因与真实阅读记录**：分离宿主挂钟耗时  与 CLI 累计值 （修复  耗时漂移）；统一 （ /  /  /  等）；从  真实采集 。
+- **非 Git 目录 manifest-first 轻量基线**：对非 Git 工作区拍轻量指纹基线（5000 文件/深度 8/3s/64KB 单文件/4MB pre-image/50MB LRU 总盘），强制排除敏感文件名、symlink 与构建/依赖目录，超限诚实降级 /；顺修空 Git 仓  识别。
+- **Git Diff 证据链 v1**： 失败显式报  不伪装无变更；按 4 档风险 tier 排序 + 按文件独立截断 + tracked/untracked 双向敏感过滤；无损脱敏全量工件落盘  并自动加入只读允许路径；截断提示统一 。
+- **只读权限双档制与事后零副作用校验**：（默认，保留只读脚本探查深度）与 （纯只读命令白名单）分平台规则； 收敛至工作区与工件目录并拒绝敏感凭据；执行前后比对工作区写指纹，检出意外写入并告警。
+
 ## 合规与账号安全说明（为什么合规、避免风控风险）
 
 很多开发者关心“在第三方工具里调用 AGY 会不会触发 Google 风控或封号”。本插件在设计之初就把**严格遵守 [Google Antigravity 服务条款](https://antigravity.google/terms/)** 作为第一红线：
@@ -218,8 +225,10 @@ pnpm install --ignore-scripts
     defaultGrillEngine: agy          # 默认拷问引擎：agy | dsh
     maxGrillRounds: 5                # 意图拷问最大轮次（1-8）
     defaultConfirmBeforeExecute: true
-    maxReviewRounds: 2               # 终审打回最大自动返工轮次（1-5）
-    timeoutMs: 900000                # 单次 AGY 调用超时（毫秒，默认 15 分钟）
+    maxReviewRounds: 2               # 最大审计总轮数（含初审，默认 2 = 1 初审 + 1 复审；1-5）
+    timeoutMs: 900000                # 单次 AGY 调用超时（毫秒，默认 15 分钟；若经 run_code 包裹须设外层 > 900000）
+    readOnlyPolicy: inspect_plus      # 只读权限策略：inspect_plus（默认）| strict（纯只读命令白名单）
+    allowSshInspect: false           # 是否允许只读阶段执行 ssh/scp/rsync（默认关）
     maxDiffChars: 45000              # 传入终审的内联 git diff 上限
 ```
 

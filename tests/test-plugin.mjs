@@ -460,3 +460,275 @@ test('overview route recursively hydrates depth-2 grandchild descendantMeta via 
     fs.rmSync(tmpBase, { recursive: true, force: true });
   }
 });
+
+test('agy_audit hard state machine: blocks invalid phases, finalized/cap re-audits, empty verification_summary, and allows force_re_audit', async () => {
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-gate-test-'));
+  try {
+    const workDir = path.join(tmpBase, 'plain');
+    fs.mkdirSync(workDir);
+    fs.writeFileSync(path.join(workDir, 'a.txt'), 'v1\n');
+
+    let auditCalls = 0;
+    let nextAuditVerdict = 'PASS';
+    const mockRunner = {
+      async runAgyPlan() {
+        return {
+          conversationId: 'conv-p1',
+          wallDurationSeconds: 12.5,
+          agyCumulativeDurationSeconds: 99.1,
+          durationSource: 'wall',
+          structuredOutput: {
+            summary: 'plan',
+            execution_mode: 'serial_steps',
+            risk_level: 'low',
+            needs_worktree: false,
+            interface_contracts: [],
+            tasks: [{ id: 'T1', title: 't', wave: 1, depends_on: [], role: 'dev', owned_files: ['a.txt'], read_only_files: [], instructions: 'edit', verify_cmd: '' }],
+            global_verify_cmds: ['echo ok'],
+            acceptance_criteria: ['a updated'],
+            risks: [],
+          },
+        };
+      },
+      async runAgyAudit({ diffInfo, extraReadPaths, config }) {
+        auditCalls += 1;
+        assert.ok(Array.isArray(extraReadPaths) && extraReadPaths.length === 1);
+        assert.equal(diffInfo.source, 'non_git_snapshot');
+        return {
+          conversationId: 'conv-a1',
+          wallDurationSeconds: 5.2,
+          agyCumulativeDurationSeconds: 88.8,
+          durationSource: 'wall',
+          observedReadFiles: [path.join(workDir, 'a.txt')],
+          readonlyViolation: { detected: false, summary: '' },
+          structuredOutput: {
+            verdict: nextAuditVerdict,
+            score: nextAuditVerdict === 'PASS' ? 95 : 60,
+            summary: nextAuditVerdict === 'PASS' ? 'ok' : 'fix needed',
+            acceptance_check: [{ criterion: 'a updated', met: nextAuditVerdict === 'PASS', evidence: 'checked' }],
+            issues: nextAuditVerdict === 'PASS'
+              ? []
+              : [{ id: 'ISS-1', severity: 'major', file: 'a.txt', line_hint: 'L1', description: 'bad', fix_hint: 'fix', target_task_id: 'T1' }],
+            next_action: nextAuditVerdict === 'PASS' ? 'deliver' : 'rework_targeted',
+          },
+        };
+      },
+    };
+
+    const { ctx, tools } = createMockCordisCtx();
+    applyAgyPilot(
+      ctx,
+      {
+        stateDir: path.join(tmpBase, 'state'),
+        maxReviewRounds: 2,
+        defaultConfirmBeforeExecute: true,
+      },
+      { runner: mockRunner },
+    );
+    const fakeAgent = { session: { id: 's-gate', cwd: workDir } };
+
+    // 1. Plan with confirmation required
+    const planOut = await tools.get('agy_plan').execute(
+      { task: 'non-git task', auto_confirm: false },
+      { agent: fakeAgent },
+    );
+    assert.equal(planOut.phase, 'awaiting_confirmation');
+
+    // 2. Audit while awaiting_confirmation is blocked even with force_re_audit=true
+    await assert.rejects(
+      () => tools.get('agy_audit').execute(
+        { run_id: planOut.run_id, verification_summary: 'ran echo ok', force_re_audit: true },
+        { agent: fakeAgent },
+      ),
+      (err) => err.code === 'AUDIT_PHASE_BLOCKED',
+    );
+
+    // 3. Empty verification_summary is rejected
+    await assert.rejects(
+      () => tools.get('agy_audit').execute(
+        { run_id: planOut.run_id, verification_summary: '   ' },
+        { agent: fakeAgent },
+      ),
+      (err) => err.code === 'VERIFICATION_SUMMARY_REQUIRED',
+    );
+
+    // 4. Approve captures non-Git baseline and transitions to executing
+    const confirmOut = await tools.get('agy_confirm_plan').execute(
+      { run_id: planOut.run_id, action: 'approve' },
+      { agent: fakeAgent },
+    );
+    assert.equal(confirmOut.phase, 'executing');
+    const baselinePath = path.join(tmpBase, 'state', 'snapshots', planOut.run_id, 'baseline.json');
+    assert.ok(fs.existsSync(baselinePath));
+
+    // Modifying non-git file should be detected by diffNonGitBaseline
+    fs.writeFileSync(path.join(workDir, 'a.txt'), 'v2\n');
+
+    // 5. R1 PASS -> phase passed
+    nextAuditVerdict = 'PASS';
+    const a1 = await tools.get('agy_audit').execute(
+      { run_id: planOut.run_id, verification_summary: 'echo ok -> 0' },
+      { agent: fakeAgent },
+    );
+    assert.equal(a1.phase, 'passed');
+    assert.equal(a1.audit_round, 1);
+    assert.equal(a1.forced, false);
+    assert.equal(a1.wall_duration_seconds, 5.2);
+    assert.deepEqual(a1.observed_read_files, [path.join(workDir, 'a.txt')]);
+    assert.equal(auditCalls, 1);
+
+    // 6. Re-auditing a passed run is blocked by default
+    await assert.rejects(
+      () => tools.get('agy_audit').execute(
+        { run_id: planOut.run_id, verification_summary: 'echo ok -> 0' },
+        { agent: fakeAgent },
+      ),
+      (err) => err.code === 'AUDIT_ALREADY_FINALIZED',
+    );
+    assert.equal(auditCalls, 1);
+
+    // 7. force_re_audit=true overrides passed gate
+    nextAuditVerdict = 'NEEDS_FIX';
+    const a2 = await tools.get('agy_audit').execute(
+      { run_id: planOut.run_id, verification_summary: 'echo ok -> 0', force_re_audit: true },
+      { agent: fakeAgent },
+    );
+    assert.equal(a2.forced, true);
+    assert.equal(a2.audit_round, 2);
+    assert.equal(a2.phase, 'escalated');
+    assert.equal(a2.escalated, true);
+    assert.equal(auditCalls, 2);
+
+    // 8. Reaching maxReviewRounds blocks R3 unless forced
+    await assert.rejects(
+      () => tools.get('agy_audit').execute(
+        { run_id: planOut.run_id, verification_summary: 'echo ok -> 0' },
+        { agent: fakeAgent },
+      ),
+      (err) => err.code === 'AUDIT_MAX_ROUNDS_REACHED',
+    );
+    assert.equal(auditCalls, 2);
+
+    // 9. Cancelled run cannot be audited even with force_re_audit=true
+    const plan2 = await tools.get('agy_plan').execute({ task: 'cancel test', auto_confirm: false }, { agent: fakeAgent });
+    await tools.get('agy_confirm_plan').execute({ run_id: plan2.run_id, action: 'cancel' }, { agent: fakeAgent });
+    await assert.rejects(
+      () => tools.get('agy_audit').execute(
+        { run_id: plan2.run_id, verification_summary: 'ok', force_re_audit: true },
+        { agent: fakeAgent },
+      ),
+      (err) => err.code === 'AUDIT_PHASE_BLOCKED',
+    );
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+});
+
+test('agy_audit rollback preserves prevPhase and records lastError; abort classification covers CALLER_TIMEOUT, USER_ABORT, PLUGIN_UNLOAD', async () => {
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-rollback-test-'));
+  try {
+    const workDir = path.join(tmpBase, 'plain');
+    fs.mkdirSync(workDir);
+
+    let auditMode = 'fail_caller_timeout';
+    let capturedClassify = null;
+    const mockRunner = {
+      async runAgyPlan() {
+        return {
+          conversationId: 'conv-p',
+          wallDurationSeconds: 1,
+          agyCumulativeDurationSeconds: 1,
+          durationSource: 'wall',
+          structuredOutput: {
+            summary: 'plan',
+            execution_mode: 'serial_steps',
+            risk_level: 'low',
+            needs_worktree: false,
+            interface_contracts: [],
+            tasks: [{ id: 'T1', title: 't', wave: 1, depends_on: [], role: 'dev', owned_files: [], read_only_files: [], instructions: 'x', verify_cmd: '' }],
+            global_verify_cmds: [],
+            acceptance_criteria: [],
+            risks: [],
+          },
+        };
+      },
+      async runAgyAudit({ classifyAbort }) {
+        capturedClassify = classifyAbort;
+        if (auditMode === 'fail_caller_timeout') {
+          const err = new Error('outer timeout');
+          err.code = 'CALLER_TIMEOUT';
+          throw err;
+        }
+        if (auditMode === 'fail_user_abort') {
+          const err = new Error('user aborted');
+          err.code = 'USER_ABORT';
+          throw err;
+        }
+        return {
+          conversationId: 'conv-a',
+          wallDurationSeconds: 1,
+          agyCumulativeDurationSeconds: 1,
+          durationSource: 'wall',
+          structuredOutput: {
+            verdict: 'NEEDS_FIX',
+            score: 50,
+            summary: 'need fix',
+            acceptance_check: [],
+            issues: [{ id: 'I1', severity: 'major', file: '', line_hint: '', description: 'd', fix_hint: '', target_task_id: '' }],
+            next_action: 'rework_targeted',
+          },
+        };
+      },
+    };
+
+    const { ctx, tools, disposers } = createMockCordisCtx();
+    applyAgyPilot(
+      ctx,
+      { stateDir: path.join(tmpBase, 'state'), maxReviewRounds: 3 },
+      { runner: mockRunner },
+    );
+    const fakeAgent = { session: { id: 's-rb', cwd: workDir } };
+
+    const planOut = await tools.get('agy_plan').execute({ task: 'rb task', auto_confirm: true }, { agent: fakeAgent });
+    assert.equal(planOut.phase, 'executing');
+
+    // 1. Audit fails in executing -> rolls back to executing, auditRound stays 0, lastError saved
+    await assert.rejects(
+      () => tools.get('agy_audit').execute({ run_id: planOut.run_id, verification_summary: 'ok' }, { agent: fakeAgent }),
+      (err) => err.code === 'CALLER_TIMEOUT',
+    );
+    const runFile = path.join(tmpBase, 'state', 'runs', `${planOut.run_id}.json`);
+    const afterFail1 = JSON.parse(fs.readFileSync(runFile, 'utf8'));
+    assert.equal(afterFail1.phase, 'executing');
+    assert.equal(afterFail1.auditRound, 0);
+    assert.equal(afterFail1.lastError.code, 'CALLER_TIMEOUT');
+    assert.equal(afterFail1.lastError.stage, 'audit');
+
+    // 2. Audit R1 NEEDS_FIX -> phase needs_fix, auditRound 1
+    auditMode = 'needs_fix';
+    const r1 = await tools.get('agy_audit').execute({ run_id: planOut.run_id, verification_summary: 'ok' }, { agent: fakeAgent });
+    assert.equal(r1.phase, 'needs_fix');
+    assert.equal(r1.audit_round, 1);
+
+    // 3. Audit R2 fails with USER_ABORT -> rolls back to needs_fix (NOT executing), auditRound stays 1
+    auditMode = 'fail_user_abort';
+    await assert.rejects(
+      () => tools.get('agy_audit').execute({ run_id: planOut.run_id, verification_summary: 'ok' }, { agent: fakeAgent }),
+      (err) => err.code === 'USER_ABORT',
+    );
+    const afterFail2 = JSON.parse(fs.readFileSync(runFile, 'utf8'));
+    assert.equal(afterFail2.phase, 'needs_fix');
+    assert.equal(afterFail2.auditRound, 1);
+    assert.equal(afterFail2.lastError.code, 'USER_ABORT');
+    assert.equal(afterFail2.lastError.round, 2);
+
+    // 4. Abort classification: CALLER_TIMEOUT, USER_ABORT, PLUGIN_UNLOAD
+    assert.deepEqual(capturedClassify(new Error('run_code timed out')), { code: 'CALLER_TIMEOUT', detail: 'run_code timed out' });
+    assert.equal(capturedClassify(Object.assign(new Error('t'), { name: 'TimeoutError' })).code, 'CALLER_TIMEOUT');
+    assert.equal(capturedClassify(new Error('stop clicked')).code, 'USER_ABORT');
+    for (const d of disposers) d();
+    assert.equal(capturedClassify(new Error('anything')).code, 'PLUGIN_UNLOAD');
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+});

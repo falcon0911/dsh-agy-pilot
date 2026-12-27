@@ -11,3 +11,5 @@
         defaultConfirmBeforeExecute: true
         maxReviewRounds: 2
         timeoutMs: 900000
+        readOnlyPolicy: inspect_plus
+        allowSshInspect: false

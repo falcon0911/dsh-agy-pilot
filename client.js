@@ -3367,7 +3367,7 @@ window.__ModuleLoader__.load({
 											h(
 												'span',
 												{ className: 'dsh-ap_pipeSub' },
-												planDone ? formatShortDuration(run.planDurationSeconds) || '零重叠边界' : '只读扫库中',
+												planDone ? formatShortDuration(run?.planWallDurationSeconds ?? run?.planDurationSeconds) || '零重叠边界' : '只读扫库中',
 											),
 										),
 									),
@@ -4054,6 +4054,10 @@ window.__ModuleLoader__.load({
 														'li',
 														{ key: i },
 														`第 ${a.round} 轮 · ${a.verdict}${Number.isFinite(a.score) ? ` (${a.score}/100)` : ''} · ${a.issuesCount || 0} 项问题`,
+														Number.isFinite(a.wallDurationSeconds ?? a.durationSeconds)
+															? ` · ${formatShortDuration(a.wallDurationSeconds ?? a.durationSeconds)}${!a.durationSource && Number(a.round) > 1 ? ' (历史累计)' : ''}`
+															: '',
+														Array.isArray(a.consistencyWarnings) && a.consistencyWarnings.length > 0 ? ' · ⚠️ 宿主一致性校准' : '',
 														a.at ? ` · ${formatCstTime(a.at, true)}` : '',
 														a.summary ? ` — ${a.summary}` : '',
 													),

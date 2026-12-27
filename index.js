@@ -52,8 +52,16 @@ export const Config = z.object({
     en: 'Pause for user confirmation after planning before launching DSH swarm',
   }),
   maxReviewRounds: z.number().default(DEFAULT_CONFIG.maxReviewRounds).volatile().description({
-    zh: 'AGY 终审打回后的最大自动返工轮次（1-5）',
-    en: 'Maximum automatic rework rounds after NEEDS_FIX (1-5)',
+    zh: '单次任务最大审计总轮数（含初审，默认 2 = 1 次初审 + 1 次复审；1-5）',
+    en: 'Maximum total audit rounds including initial audit (1-5)',
+  }),
+  readOnlyPolicy: z.union(['inspect_plus', 'strict']).default(DEFAULT_CONFIG.readOnlyPolicy).description({
+    zh: 'AGY 只读权限策略：inspect_plus（默认，保 grill 深度 + 强写/凭据/SSH 黑名单）或 strict（纯只读命令白名单）',
+    en: 'AGY read-only policy: inspect_plus (default) or strict',
+  }),
+  allowSshInspect: z.boolean().default(DEFAULT_CONFIG.allowSshInspect).description({
+    zh: '是否允许 AGY 只读阶段执行 ssh/scp/rsync 探查（默认关闭）',
+    en: 'Allow ssh/scp/rsync during read-only phases (default false)',
   }),
   timeoutMs: z.number().default(DEFAULT_CONFIG.timeoutMs).description({
     zh: '单次 AGY 调用超时（毫秒）',

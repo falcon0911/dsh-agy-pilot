@@ -7,17 +7,20 @@ import {
   buildAgyEnv,
   buildAgySpawnSpec,
   buildReadOnlySettings,
+  captureWorkspaceWriteFingerprint,
+  compareWorkspaceWriteFingerprint,
   extractJsonFallback,
   parseAgyModelsOutput,
   parseAgyUsageOutput,
   resolveAgyBin,
   runAgyAudit,
   runAgyPlan,
+  runAgyStructured,
 } from '../lib/agy-runner.mjs';
 
 function makeFakeAgyScript(dir, scriptBody) {
   const file = path.join(dir, 'fake-agy');
-  fs.writeFileSync(file, `#!/usr/bin/env node\n${scriptBody}\n`, { mode: 0o755 });
+  fs.writeFileSync(file, `#!${process.execPath}\n${scriptBody}\n`, { mode: 0o755 });
   return file;
 }
 
@@ -302,4 +305,183 @@ test('Windows native compatibility: resolveAgyBin, buildAgyEnv, buildAgySpawnSpe
   assert.ok(ro.permissions.deny.includes('command(del)'));
   assert.ok(ro.permissions.deny.includes('command(Remove-Item)'));
   assert.ok(ro.permissions.deny.includes('command(Set-Content)'));
+});
+
+test('wallDurationSeconds vs agyCumulativeDurationSeconds separation, observedReadFiles, and readonlyViolation detection', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-wall-test-'));
+  try {
+    const workDir = path.join(tmpDir, 'work');
+    fs.mkdirSync(workDir, { recursive: true });
+    fs.writeFileSync(path.join(workDir, 'a.txt'), 'v1');
+
+    const fakeBin = makeFakeAgyScript(tmpDir, `
+      const fs = require('node:fs');
+      console.log(JSON.stringify({ event: 'init', conversation_id: 'conv-w1' }));
+      console.log(JSON.stringify({ event: 'step_update', step_update: { step_type: 'tool', state: 'ACTIVE', tool_name: 'read_file', tool_info: { parameters: { Path: '${workDir.replace(/\\/g, '/')}/a.txt' } } } }));
+      console.log(JSON.stringify({ event: 'step_update', step_update: { step_type: 'tool', state: 'ACTIVE', tool_name: 'view_file', tool_info: { parameters: { AbsolutePath: '${workDir.replace(/\\/g, '/')}/b.txt' } } } }));
+      console.log(JSON.stringify({
+        event: 'result',
+        result: {
+          conversation_id: 'conv-w1',
+          status: 'SUCCESS',
+          duration_seconds: 1913.455,
+          structured_output: { ok: true }
+        }
+      }));
+    `);
+    const res = await runAgyStructured({
+      agyBin: fakeBin,
+      cwd: workDir,
+      prompt: 'read files',
+      model: 'gemini-4-hydrogen-low',
+      schema: { type: 'object', properties: { ok: { type: 'boolean' } } },
+      timeoutMs: 30_000,
+    });
+    assert.equal(res.agyCumulativeDurationSeconds, 1913.455);
+    assert.equal(res.durationSource, 'wall');
+    assert.ok(res.wallDurationSeconds >= 0 && res.wallDurationSeconds < 5);
+    assert.equal(res.durationSeconds, res.wallDurationSeconds);
+    assert.deepEqual(res.observedReadFiles, [path.join(workDir, 'a.txt'), path.join(workDir, 'b.txt')]);
+    assert.equal(res.readonlyViolation.detected, false);
+
+    // Fake CLI that mutates workspace during read-only run -> readonlyViolation detected
+    const mutateBin = makeFakeAgyScript(tmpDir, `
+      const fs = require('node:fs');
+      fs.writeFileSync('${workDir.replace(/\\/g, '/')}/a.txt', 'MUTATED');
+      console.log(JSON.stringify({
+        event: 'result',
+        result: {
+          conversation_id: 'conv-w2',
+          status: 'SUCCESS',
+          duration_seconds: 1.2,
+          structured_output: { ok: true }
+        }
+      }));
+    `);
+    const mutRes = await runAgyStructured({
+      agyBin: mutateBin,
+      cwd: workDir,
+      prompt: 'mutate test',
+      model: 'gemini-4-hydrogen-low',
+      schema: { type: 'object', properties: { ok: { type: 'boolean' } } },
+      timeoutMs: 30_000,
+    });
+    assert.equal(mutRes.readonlyViolation.detected, true);
+
+    // Fingerprint helper direct check
+    const fpBefore = captureWorkspaceWriteFingerprint(workDir);
+    fs.writeFileSync(path.join(workDir, 'new-file.txt'), 'hi');
+    const fpAfter = captureWorkspaceWriteFingerprint(workDir);
+    assert.equal(compareWorkspaceWriteFingerprint(fpBefore, fpAfter).detected, true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('cross-platform buildReadOnlySettings: inspect_plus vs strict, extraReadPaths, sensitive denies, and no deny command(*)', () => {
+  const posixInspect = buildReadOnlySettings('/Users/alice/repo', {
+    platform: 'darwin',
+    extraReadPaths: ['/Users/alice/.dsh/agy-pilot/runs/ap-1'],
+    readOnlyPolicy: 'inspect_plus',
+    allowSshInspect: false,
+  });
+  assert.ok(!posixInspect.permissions.allow.includes('read_file(*)'));
+  assert.ok(posixInspect.permissions.allow.includes('read_file(/Users/alice/repo/**)'));
+  assert.ok(posixInspect.permissions.allow.includes('read_file(/Users/alice/.dsh/agy-pilot/runs/ap-1/**)'));
+  assert.ok(posixInspect.permissions.allow.includes('command(*)'));
+  assert.ok(posixInspect.permissions.deny.includes('read_file(**/.env)'));
+  assert.ok(posixInspect.permissions.deny.includes('command(ssh)'));
+  assert.ok(!posixInspect.permissions.deny.includes('command(*)'));
+  assert.ok(posixInspect.permissions.deny.some((r) => r.includes('git') && r.includes('add|commit|push')));
+  assert.ok(posixInspect.permissions.deny.some((r) => r.includes('sed') && r.includes('-i')));
+
+  // allowSshInspect: true removes ssh/scp/rsync denies
+  const posixSsh = buildReadOnlySettings('/Users/alice/repo', {
+    platform: 'darwin',
+    readOnlyPolicy: 'inspect_plus',
+    allowSshInspect: true,
+  });
+  assert.equal(posixSsh.permissions.deny.includes('command(ssh)'), false);
+
+  // strict POSIX uses read-only allowlist and denies python/node/bash
+  const posixStrict = buildReadOnlySettings('/Users/alice/repo', {
+    platform: 'darwin',
+    readOnlyPolicy: 'strict',
+    allowSshInspect: false,
+  });
+  assert.ok(!posixStrict.permissions.allow.includes('command(*)'));
+  assert.ok(posixStrict.permissions.allow.includes('command(git diff)'));
+  assert.ok(posixStrict.permissions.allow.some((r) => r.includes('regex:^git') && r.includes('diff')));
+  assert.ok(posixStrict.permissions.deny.includes('command(python3)'));
+  assert.ok(posixStrict.permissions.deny.includes('command(node)'));
+  assert.ok(!posixStrict.permissions.deny.includes('command(*)'));
+
+  // strict Windows uses full-line regex allowlist
+  const winStrict = buildReadOnlySettings('C:\\Users\\alice\\repo', {
+    platform: 'win32',
+    readOnlyPolicy: 'strict',
+    allowSshInspect: false,
+  });
+  assert.ok(!winStrict.permissions.allow.includes('command(*)'));
+  assert.ok(winStrict.permissions.allow.every((r) => r.startsWith('read_file(') || r.startsWith('command(regex:')));
+  assert.ok(winStrict.permissions.deny.some((r) => r.includes('ssh|scp|rsync')));
+  assert.ok(winStrict.permissions.deny.some((r) => r.includes('python|python3|node')));
+  assert.ok(!winStrict.permissions.deny.includes('command(*)'));
+});
+
+test('abort error codes: CLI_STATUS TIMEOUT -> HARD_TIMEOUT, caller timeout vs user abort classification', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-abort-test-'));
+  try {
+    const timeoutStatusBin = makeFakeAgyScript(tmpDir, `
+      console.log(JSON.stringify({ event: 'result', result: { status: 'TIMEOUT', error: 'print timeout' } }));
+    `);
+    await assert.rejects(
+      () => runAgyStructured({
+        agyBin: timeoutStatusBin,
+        cwd: tmpDir,
+        prompt: 'x',
+        model: 'gemini-4-hydrogen-low',
+        schema: { type: 'object' },
+        timeoutMs: 10_000,
+      }),
+      (err) => err.code === 'HARD_TIMEOUT',
+    );
+
+    const hangBin = makeFakeAgyScript(tmpDir, `
+      setTimeout(() => {}, 10000);
+    `);
+    const ctrlCaller = new AbortController();
+    setTimeout(() => ctrlCaller.abort(Object.assign(new Error('outer run_code timeout'), { name: 'TimeoutError' })), 50);
+    await assert.rejects(
+      () => runAgyStructured({
+        agyBin: hangBin,
+        cwd: tmpDir,
+        prompt: 'x',
+        model: 'gemini-4-hydrogen-low',
+        schema: { type: 'object' },
+        timeoutMs: 10_000,
+        signal: ctrlCaller.signal,
+        classifyAbort: (reason) => (/timeout/i.test(String(reason?.message || '')) ? { code: 'CALLER_TIMEOUT', detail: 'outer timeout' } : { code: 'USER_ABORT', detail: 'aborted' }),
+      }),
+      (err) => err.code === 'CALLER_TIMEOUT' && /900000/.test(err.message),
+    );
+
+    const ctrlUser = new AbortController();
+    setTimeout(() => ctrlUser.abort(), 50);
+    await assert.rejects(
+      () => runAgyStructured({
+        agyBin: hangBin,
+        cwd: tmpDir,
+        prompt: 'x',
+        model: 'gemini-4-hydrogen-low',
+        schema: { type: 'object' },
+        timeoutMs: 10_000,
+        signal: ctrlUser.signal,
+        classifyAbort: () => ({ code: 'USER_ABORT', detail: 'user stop' }),
+      }),
+      (err) => err.code === 'USER_ABORT',
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

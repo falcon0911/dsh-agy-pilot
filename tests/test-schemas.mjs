@@ -67,7 +67,6 @@ test('validateAndNormalizePlan automatically separates overlapping owned_files i
   assert.equal(plan.execution_mode, 'swarm_parallel');
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /Moved task T2/);
-  // T1 and T3 stay in Wave 1; T2 gets bumped to Wave 2
   assert.deepEqual(waves, [
     { wave: 1, taskIds: ['T1', 'T3'] },
     { wave: 2, taskIds: ['T2'] },
@@ -159,4 +158,54 @@ test('renderPlanMarkdown and renderAuditMarkdown produce readable Chinese summar
   assert.match(auditMd, /NEEDS_FIX/);
   assert.match(auditMd, /ISS-1/);
   assert.match(auditMd, /空参数崩溃/);
+});
+
+test('validateAndNormalizeAudit downgrades inconsistent PASS with major/blocker or unmet criteria and derives next_action', () => {
+  const downgradedByIssues = validateAndNormalizeAudit(
+    {
+      verdict: 'PASS',
+      score: 95,
+      summary: '少了个边界校验但给了PASS',
+      acceptance_check: [{ criterion: 'v=2', met: true, evidence: 'ok' }],
+      issues: [{ id: 'ISS-1', severity: 'major', file: 'a.js', line_hint: 'L1', description: '漏洞', fix_hint: '修', target_task_id: 'T1' }],
+      next_action: 'deliver',
+    },
+    { nextRound: 1, maxRounds: 2 },
+  );
+  assert.equal(downgradedByIssues.verdict, 'NEEDS_FIX');
+  assert.ok(downgradedByIssues.score <= 79);
+  assert.equal(downgradedByIssues.next_action, 'rework_targeted');
+  assert.ok(downgradedByIssues.consistency_warnings.length >= 2);
+
+  const downgradedByUnmet = validateAndNormalizeAudit(
+    {
+      verdict: 'PASS',
+      score: 92,
+      summary: '未满足验收项',
+      acceptance_check: [{ criterion: '返回 200', met: false, evidence: '500' }],
+      issues: [],
+      next_action: 'deliver',
+    },
+    { nextRound: 2, maxRounds: 2 },
+  );
+  assert.equal(downgradedByUnmet.verdict, 'NEEDS_FIX');
+  assert.ok(downgradedByUnmet.score <= 79);
+  assert.equal(downgradedByUnmet.next_action, 'escalate_human');
+  assert.ok(downgradedByUnmet.consistency_warnings.some((w) => /escalate_human/.test(w)));
+
+  // Minor issue only with PASS stays PASS
+  const passWithMinor = validateAndNormalizeAudit(
+    {
+      verdict: 'PASS',
+      score: 94,
+      summary: '仅有一个建议项',
+      acceptance_check: [{ criterion: 'ok', met: true, evidence: 'ok' }],
+      issues: [{ id: 'ISS-1', severity: 'minor', file: 'a.js', line_hint: 'L1', description: '小建议', fix_hint: '', target_task_id: '' }],
+      next_action: 'deliver',
+    },
+    { nextRound: 1, maxRounds: 2 },
+  );
+  assert.equal(passWithMinor.verdict, 'PASS');
+  assert.equal(passWithMinor.score, 94);
+  assert.equal(passWithMinor.consistency_warnings.length, 0);
 });
