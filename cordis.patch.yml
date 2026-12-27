@@ -13,3 +13,5 @@
         timeoutMs: 900000
         readOnlyPolicy: inspect_plus
         allowSshInspect: false
+        strictCoverageGate: true
+        enableRepoMap: true

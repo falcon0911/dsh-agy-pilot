@@ -63,6 +63,14 @@ export const Config = z.object({
     zh: '是否允许 AGY 只读阶段执行 ssh/scp/rsync 探查（默认关闭）',
     en: 'Allow ssh/scp/rsync during read-only phases (default false)',
   }),
+  strictCoverageGate: z.boolean().default(DEFAULT_CONFIG.strictCoverageGate).description({
+    zh: '启用 P0 截断文件真实阅读覆盖门禁（默认开启；未覆盖则硬拦 PASS）',
+    en: 'Enable strict P0 truncated-file inspection coverage gate (default true)',
+  }),
+  enableRepoMap: z.boolean().default(DEFAULT_CONFIG.enableRepoMap).description({
+    zh: '规划/首轮拷问前预喂轻量目录地图 Repo Map（默认开启）',
+    en: 'Pre-feed lightweight Repo Map before planning/first grill round (default true)',
+  }),
   timeoutMs: z.number().default(DEFAULT_CONFIG.timeoutMs).description({
     zh: '单次 AGY 调用超时（毫秒）',
     en: 'Single AGY invocation timeout in milliseconds',

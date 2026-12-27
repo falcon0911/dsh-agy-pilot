@@ -98,6 +98,12 @@
 - **Git Diff 证据链 v1**： 失败显式报  不伪装无变更；按 4 档风险 tier 排序 + 按文件独立截断 + tracked/untracked 双向敏感过滤；无损脱敏全量工件落盘  并自动加入只读允许路径；截断提示统一 。
 - **只读权限双档制与事后零副作用校验**：（默认，保留只读脚本探查深度）与 （纯只读命令白名单）分平台规则； 收敛至工作区与工件目录并拒绝敏感凭据；执行前后比对工作区写指纹，检出意外写入并告警。
 
+### 5. 增量 Diff、P0 覆盖门禁、越界抓包与 Repo Map（v0.8.0）
+- **R2+ 增量 Diff（外部临时 `GIT_INDEX_FILE` 树快照）**：返工复审只展示 `R(N-1) -> R(N)` 增量 diff（支持脏主仓/空仓且绝不污染真实 `.git/index` 或把敏感文件写入 `.git/objects`）；全量基线工件仍保留供按需 `read_file`，增量工件 `audit-rN-delta.diff` 以 `0600` 落盘。
+- **真实 `observedReadFiles` 截断 P0 覆盖门禁**：宿主依据 `stream-json` 真实工具调用（绝不信模型自报），若被截断/省略的 P0 核心文件未通过 `read_file`/工件读取/只读命令实际核查，自动将 `PASS` 降级为 `NEEDS_FIX` 并附 `COV-1` 问题；Prompt 提前列出 `REQUIRED INSPECTION (Truncated P0 Files)`。
+- **纯本地 `owned_files` 越界抓包**：0 额外 AGY 调用，自动比对变更文件与计划 `owned_files`/`read_only_files`，越界与只读越界项自动写入终审 Prompt、Markdown 与 `boundary_check` 返回值。
+- **规划前轻量目录地图 Repo Map**：400ms / 深度 3 / 120 条目 / 4500 字符硬预算，排除敏感文件、依赖/产物目录与 symlink；首轮 `/grill-me` 与独立规划自动预喂目录树、`package.json` 摘要、README 标题与脱敏 Git 快照，复用 `grill_id` 续接时不重复注入。
+
 ## 合规与账号安全说明（为什么合规、避免风控风险）
 
 很多开发者关心“在第三方工具里调用 AGY 会不会触发 Google 风控或封号”。本插件在设计之初就把**严格遵守 [Google Antigravity 服务条款](https://antigravity.google/terms/)** 作为第一红线：
@@ -229,6 +235,8 @@ pnpm install --ignore-scripts
     timeoutMs: 900000                # 单次 AGY 调用超时（毫秒，默认 15 分钟；若经 run_code 包裹须设外层 > 900000）
     readOnlyPolicy: inspect_plus      # 只读权限策略：inspect_plus（默认）| strict（纯只读命令白名单）
     allowSshInspect: false           # 是否允许只读阶段执行 ssh/scp/rsync（默认关）
+    strictCoverageGate: true         # P0 截断文件真实阅读覆盖门禁（默认开启）
+    enableRepoMap: true              # 规划/首轮拷问前预喂轻量目录地图 Repo Map（默认开启）
     maxDiffChars: 45000              # 传入终审的内联 git diff 上限
 ```
 

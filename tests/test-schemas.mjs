@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  checkOwnedFilesBoundary,
+  evaluateAuditCoverage,
   pathsOverlap,
   validateAndNormalizePlan,
   validateAndNormalizeAudit,
@@ -208,4 +210,96 @@ test('validateAndNormalizeAudit downgrades inconsistent PASS with major/blocker 
   assert.equal(passWithMinor.verdict, 'PASS');
   assert.equal(passWithMinor.score, 94);
   assert.equal(passWithMinor.consistency_warnings.length, 0);
+});
+
+test('evaluateAuditCoverage + strictCoverageGate downgrades PASS when truncated P0 file was not read, and passes when read via file/artifact/command', () => {
+  const diffInfo = {
+    artifactDiffPath: '/tmp/runs/ap-1/audit-r1.diff',
+    manifest: {
+      files: [
+        { path: 'lib/core.js', tier: 0, inlineStatus: 'per_file_truncated', diffChars: 12000 },
+        { path: 'lib/util.js', tier: 1, inlineStatus: 'per_file_truncated', diffChars: 5000 },
+      ],
+    },
+  };
+  const workDir = '/tmp/repo';
+
+  // Not covered -> missing
+  const covMiss = evaluateAuditCoverage({ diffInfo, observedReadFiles: [], toolSteps: [], workDir });
+  assert.equal(covMiss.applicable, true);
+  assert.deepEqual(covMiss.truncatedP0Files, ['lib/core.js']);
+  assert.deepEqual(covMiss.missingP0Files, ['lib/core.js']);
+  assert.equal(covMiss.complete, false);
+
+  // Gate downgrades PASS
+  const downgraded = validateAndNormalizeAudit(
+    {
+      verdict: 'PASS',
+      score: 96,
+      summary: 'looks good',
+      acceptance_check: [{ criterion: 'ok', met: true, evidence: 'ok' }],
+      issues: [],
+      next_action: 'deliver',
+    },
+    { nextRound: 1, maxRounds: 2, coverageAudit: covMiss, strictCoverageGate: true, forced: false },
+  );
+  assert.equal(downgraded.verdict, 'NEEDS_FIX');
+  assert.ok(downgraded.score <= 79);
+  assert.ok(downgraded.issues.some((i) => i.id === 'COV-1' && i.file === 'lib/core.js'));
+  assert.equal(downgraded.next_action, 'rework_targeted');
+
+  // Covered via direct file read -> complete
+  const covDirect = evaluateAuditCoverage({
+    diffInfo,
+    observedReadFiles: ['/tmp/repo/lib/core.js'],
+    workDir,
+  });
+  assert.equal(covDirect.complete, true);
+
+  // Covered via diff artifact read -> complete
+  const covArtifact = evaluateAuditCoverage({
+    diffInfo,
+    observedReadFiles: ['/tmp/runs/ap-1/audit-r1.diff'],
+    workDir,
+  });
+  assert.equal(covArtifact.artifactRead, true);
+  assert.equal(covArtifact.complete, true);
+
+  // Covered via read-only command run_command -> complete
+  const covCmd = evaluateAuditCoverage({
+    diffInfo,
+    toolSteps: [{ toolName: 'run_command', params: { CommandLine: 'git diff HEAD -- lib/core.js' } }],
+    workDir,
+  });
+  assert.equal(covCmd.complete, true);
+});
+
+test('checkOwnedFilesBoundary flags out-of-bounds and read_only_files violations locally', () => {
+  const plan = {
+    tasks: [
+      { id: 'T1', owned_files: ['src/a.js', 'src/components/'], read_only_files: ['src/shared/config.js'] },
+    ],
+  };
+  const diffInfo = {
+    manifest: {
+      files: [
+        { path: 'src/a.js' },
+        { path: 'src/components/btn.js' },
+        { path: 'src/shared/config.js' },
+        { path: 'README.md' },
+      ],
+    },
+  };
+  const bc = checkOwnedFilesBoundary({ diffInfo, plan });
+  assert.equal(bc.applicable, true);
+  assert.deepEqual(bc.outOfBoundsFiles.sort(), ['README.md', 'src/shared/config.js']);
+  assert.deepEqual(bc.readOnlyViolations, ['src/shared/config.js']);
+
+  // No owned_files anywhere -> not applicable
+  const bcNone = checkOwnedFilesBoundary({
+    diffInfo,
+    plan: { tasks: [{ id: 'S1', owned_files: [], read_only_files: [] }] },
+  });
+  assert.equal(bcNone.applicable, false);
+  assert.equal(bcNone.outOfBoundsFiles.length, 0);
 });

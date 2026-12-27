@@ -732,3 +732,196 @@ test('agy_audit rollback preserves prevPhase and records lastError; abort classi
     fs.rmSync(tmpBase, { recursive: true, force: true });
   }
 });
+
+test('v0.8.0: R2+ incremental delta diff, truncation coverage gate, owned_files boundary check, and repoMap injection', async () => {
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v080-e2e-'));
+  try {
+    const repoDir = path.join(tmpBase, 'repo');
+    fs.mkdirSync(repoDir);
+    execFileSync('git', ['init', '-b', 'main'], { cwd: repoDir, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.email', 't@e.com'], { cwd: repoDir, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.name', 'T'], { cwd: repoDir, stdio: 'ignore' });
+    fs.writeFileSync(path.join(repoDir, 'owned.js'), 'export const a = 1;\n');
+    fs.writeFileSync(path.join(repoDir, 'other.js'), 'export const b = 1;\n');
+    execFileSync('git', ['add', '.'], { cwd: repoDir, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: repoDir, stdio: 'ignore' });
+
+    let auditRoundIdx = 0;
+    let planRepoMap = null;
+    let grillRound1RepoMap = null;
+    let grillRound2RepoMap = null;
+    let capturedDelta = null;
+    let capturedBoundary = null;
+
+    const mockRunner = {
+      async runAgyGrill({ round, repoMap }) {
+        if (round === 1) {
+          grillRound1RepoMap = repoMap;
+          return {
+            conversationId: 'conv-g1',
+            wallDurationSeconds: 1,
+            agyCumulativeDurationSeconds: 1,
+            durationSource: 'wall',
+            structuredOutput: {
+              ready_to_plan: false,
+              discovered_facts: [],
+              next_question: { question: 'Q1?', rationale: 'r', options: ['(Recommended) A', 'B'], is_multi_select: false },
+              remaining_estimate: 1,
+              intent_brief: { goal: '', scope: '', non_goals: [], decisions: [], constraints: [], acceptance_hints: [] },
+            },
+          };
+        }
+        grillRound2RepoMap = repoMap;
+        return {
+          conversationId: 'conv-g1',
+          wallDurationSeconds: 1,
+          agyCumulativeDurationSeconds: 1,
+          durationSource: 'wall',
+          structuredOutput: {
+            ready_to_plan: true,
+            discovered_facts: [],
+            next_question: { question: '', rationale: '', options: [], is_multi_select: false },
+            remaining_estimate: 0,
+            intent_brief: { goal: 'g', scope: 's', non_goals: [], decisions: [], constraints: [], acceptance_hints: [] },
+          },
+        };
+      },
+      async runAgyPlan({ repoMap }) {
+        planRepoMap = repoMap;
+        return {
+          conversationId: 'conv-p1',
+          wallDurationSeconds: 2,
+          agyCumulativeDurationSeconds: 2,
+          durationSource: 'wall',
+          structuredOutput: {
+            summary: 'v0.8 test plan',
+            execution_mode: 'swarm_parallel',
+            risk_level: 'low',
+            needs_worktree: false,
+            interface_contracts: [],
+            tasks: [
+              { id: 'T1', title: 'edit owned', wave: 1, depends_on: [], role: 'dev', owned_files: ['owned.js'], read_only_files: [], instructions: 'edit owned.js', verify_cmd: '' },
+            ],
+            global_verify_cmds: ['echo ok'],
+            acceptance_criteria: ['works'],
+            risks: [],
+          },
+        };
+      },
+      async runAgyAudit({ diffInfo, deltaDiffInfo, boundaryCheck }) {
+        auditRoundIdx += 1;
+        capturedDelta = deltaDiffInfo;
+        capturedBoundary = boundaryCheck;
+        if (auditRoundIdx === 1) {
+          // R1: PASS without reading truncated P0 file -> host coverage gate should downgrade to NEEDS_FIX
+          return {
+            conversationId: 'conv-a1',
+            wallDurationSeconds: 1,
+            agyCumulativeDurationSeconds: 1,
+            durationSource: 'wall',
+            observedReadFiles: [],
+            toolSteps: [],
+            readonlyViolation: { detected: false, summary: '' },
+            structuredOutput: {
+              verdict: 'PASS',
+              score: 95,
+              summary: 'r1 draft',
+              acceptance_check: [{ criterion: 'works', met: true, evidence: 'ok' }],
+              issues: [],
+              next_action: 'deliver',
+            },
+          };
+        }
+        // R2: reads owned.js via observedReadFiles -> PASS
+        return {
+          conversationId: 'conv-a1',
+          wallDurationSeconds: 1,
+          agyCumulativeDurationSeconds: 1,
+          durationSource: 'wall',
+          observedReadFiles: [path.join(repoDir, 'owned.js')],
+          toolSteps: [],
+          readonlyViolation: { detected: false, summary: '' },
+          structuredOutput: {
+            verdict: 'PASS',
+            score: 96,
+            summary: 'r2 verified',
+            acceptance_check: [{ criterion: 'works', met: true, evidence: 'checked file' }],
+            issues: [],
+            next_action: 'deliver',
+          },
+        };
+      },
+    };
+
+    const { ctx, tools } = createMockCordisCtx();
+    applyAgyPilot(
+      ctx,
+      {
+        stateDir: path.join(tmpBase, 'state'),
+        maxReviewRounds: 3,
+        maxDiffChars: 4000, // maxPerFileChars = 1500 -> large owned.js gets per_file_truncated
+        strictCoverageGate: true,
+        enableRepoMap: true,
+      },
+      { runner: mockRunner },
+    );
+    const fakeAgent = { session: { id: 's-v080', cwd: repoDir } };
+
+    // 1. Grill round 1 gets repoMap; round 2 does not
+    const g1 = await tools.get('agy_grill').execute({ task: 'do work' }, { agent: fakeAgent });
+    assert.match(grillRound1RepoMap, /### Workspace Tree/);
+    await tools.get('agy_grill').execute({ grill_id: g1.grill_id, answer: 'A' }, { agent: fakeAgent });
+    assert.equal(grillRound2RepoMap, '');
+
+    // 2. Plan resuming grill does NOT re-inject repoMap; standalone plan DOES
+    const planOut = await tools.get('agy_plan').execute(
+      { task: 'do work', grill_id: g1.grill_id, auto_confirm: true },
+      { agent: fakeAgent },
+    );
+    assert.equal(planRepoMap, '');
+    const standalonePlan = await tools.get('agy_plan').execute(
+      { task: 'standalone', cwd: path.join(tmpBase, 'repo'), auto_confirm: false },
+      { agent: { session: { id: 's-v080-2', cwd: repoDir } } },
+    );
+    assert.match(planRepoMap, /### Workspace Tree/);
+
+    // Use planOut run; execute edits: large owned.js (>1500 chars) + out-of-bounds other.js
+    const bigText = `export const a = 2;\n${'// padding line for truncation check\n'.repeat(60)}\n`;
+    fs.writeFileSync(path.join(repoDir, 'owned.js'), bigText);
+    fs.writeFileSync(path.join(repoDir, 'other.js'), 'export const b = 2; // out of bounds\n');
+
+    // 3. R1: full diff only, host coverage gate downgrades PASS -> NEEDS_FIX due to truncated owned.js unread
+    const a1 = await tools.get('agy_audit').execute(
+      { run_id: planOut.run_id, verification_summary: 'echo ok -> 0' },
+      { agent: fakeAgent },
+    );
+    assert.equal(a1.delta_included, false);
+    assert.equal(a1.phase, 'needs_fix');
+    assert.equal(a1.verdict, 'NEEDS_FIX');
+    assert.ok(a1.audit.issues.some((i) => i.id === 'COV-1'));
+    assert.equal(a1.coverage_audit.applicable, true);
+    assert.equal(a1.coverage_audit.complete, false);
+    assert.equal(a1.boundary_check.applicable, true);
+    assert.deepEqual(a1.boundary_check.outOfBoundsFiles, ['other.js']);
+    assert.match(a1.markdown, /文件边界越界核查/);
+    assert.match(a1.markdown, /P0 截断文件覆盖核查/);
+
+    // 4. R2: edit owned.js again -> delta diff computed from R1 tree -> R2 tree
+    fs.writeFileSync(path.join(repoDir, 'owned.js'), `${bigText}export const fixed = true; // R2_ONLY_FIX\n`);
+    const a2 = await tools.get('agy_audit').execute(
+      { run_id: planOut.run_id, verification_summary: 'echo ok -> 0' },
+      { agent: fakeAgent },
+    );
+    assert.equal(a2.delta_included, true);
+    assert.ok(capturedDelta && capturedDelta.status === 'ok');
+    assert.equal(capturedDelta.source, 'git_tree_delta');
+    assert.match(capturedDelta.diffText, /R2_ONLY_FIX/);
+    assert.equal(a2.verdict, 'PASS');
+    assert.equal(a2.phase, 'passed');
+    assert.equal(a2.coverage_audit.complete, true);
+    assert.ok(capturedBoundary && capturedBoundary.outOfBoundsFiles.includes('other.js'));
+    assert.ok(standalonePlan.run_id);
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+});

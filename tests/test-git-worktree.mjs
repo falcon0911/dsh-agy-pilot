@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { inspectRepo, prepareTaskWorktree, collectWorktreeDiff, SENSITIVE_NAME_RE } from '../lib/git-worktree.mjs';
+import { inspectRepo, prepareTaskWorktree, collectWorktreeDiff, captureGitWorktreeTreeSha, collectGitTreeDeltaDiff, SENSITIVE_NAME_RE } from '../lib/git-worktree.mjs';
 
 function git(args, cwd) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -226,6 +226,112 @@ test('tiered risk sorting, per-file truncation, full artifact persistence, and d
     assert.equal(singleDiff.manifest.files.length, 1);
     assert.equal(singleDiff.manifest.files[0].inlineStatus, 'full');
     assert.equal(singleDiff.manifest.inlineDiffChars, singleDiff.manifest.files[0].diffChars);
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+});
+
+test('captureGitWorktreeTreeSha uses external temp index without polluting .git/index or hashing sensitive files', () => {
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-treesha-test-'));
+  try {
+    const dir = path.join(tmpBase, 'repo');
+    fs.mkdirSync(dir);
+    git(['init', '-b', 'main'], dir);
+    git(['config', 'user.email', 'test@example.com'], dir);
+    git(['config', 'user.name', 'Test'], dir);
+    fs.writeFileSync(path.join(dir, 'app.js'), 'export const v = 1;\n');
+    fs.writeFileSync(path.join(dir, '.env'), 'FAKE_ENV_DO_NOT_HASH=1\n');
+    fs.writeFileSync(path.join(dir, 'cert.pem'), 'FAKE_PEM_DO_NOT_HASH\n');
+    // Deliberately leave .env and cert.pem untracked (dirty main-like repo)
+    git(['add', 'app.js'], dir);
+    git(['commit', '-m', 'init'], dir);
+    fs.writeFileSync(path.join(dir, 'app.js'), 'export const v = 2;\n');
+    fs.writeFileSync(path.join(dir, 'untracked.js'), 'export const u = 1;\n');
+
+    const statusBefore = git(['status', '--porcelain'], dir);
+    const cap1 = captureGitWorktreeTreeSha(dir);
+    assert.equal(cap1.ok, true);
+    assert.ok(cap1.treeSha && cap1.treeSha.length === 40);
+    assert.notEqual(cap1.treeSha, '4b825dc642cb6eb9a060e54bf8d69288fbee4904');
+
+    // Real git status must be unchanged
+    const statusAfter = git(['status', '--porcelain'], dir);
+    assert.equal(statusAfter, statusBefore);
+
+    // Sensitive files must NOT exist inside the tree
+    const treeFiles = git(['ls-tree', '-r', '--name-only', cap1.treeSha], dir).split(/\r?\n/).filter(Boolean);
+    assert.ok(treeFiles.includes('app.js'));
+    assert.ok(treeFiles.includes('untracked.js'));
+    assert.equal(treeFiles.includes('.env'), false);
+    assert.equal(treeFiles.includes('cert.pem'), false);
+
+    // Empty/unborn repo returns EMPTY_TREE_SHA
+    const unbornDir = path.join(tmpBase, 'unborn');
+    fs.mkdirSync(unbornDir);
+    git(['init', '-b', 'main'], unbornDir);
+    fs.writeFileSync(path.join(unbornDir, '.env'), 'ONLY_SECRET=1\n');
+    const capUnborn = captureGitWorktreeTreeSha(unbornDir);
+    assert.equal(capUnborn.ok, true);
+    assert.equal(capUnborn.treeSha, '4b825dc642cb6eb9a060e54bf8d69288fbee4904');
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+});
+
+test('collectGitTreeDeltaDiff captures only R2 delta changes between tree1 and tree2 and persists 0600 delta artifacts', () => {
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-treedelta-test-'));
+  try {
+    const dir = path.join(tmpBase, 'repo');
+    fs.mkdirSync(dir);
+    git(['init', '-b', 'main'], dir);
+    git(['config', 'user.email', 'test@example.com'], dir);
+    git(['config', 'user.name', 'Test'], dir);
+    fs.writeFileSync(path.join(dir, 'a.js'), 'export const a = 1;\n');
+    fs.writeFileSync(path.join(dir, 'b.js'), 'export const b = 1;\n');
+    git(['add', 'a.js', 'b.js'], dir);
+    git(['commit', '-m', 'init'], dir);
+
+    // R1 edits both a.js and b.js
+    fs.writeFileSync(path.join(dir, 'a.js'), 'export const a = 2; // R1_CHANGE\n');
+    fs.writeFileSync(path.join(dir, 'b.js'), 'export const b = 2; // R1_CHANGE\n');
+    const t1 = captureGitWorktreeTreeSha(dir);
+    assert.equal(t1.ok, true);
+
+    // R2 reverts a.js and edits only b.js + adds c.js + untracked .env
+    fs.writeFileSync(path.join(dir, 'a.js'), 'export const a = 1;\n');
+    fs.writeFileSync(path.join(dir, 'b.js'), 'export const b = 3; // R2_FIXED\n');
+    fs.writeFileSync(path.join(dir, 'c.js'), 'export const c = 1; // R2_NEW\n');
+    fs.writeFileSync(path.join(dir, '.env'), 'FAKE_R2_ENV=SHOULD_NOT_LEAK\n');
+    const t2 = captureGitWorktreeTreeSha(dir);
+    assert.equal(t2.ok, true);
+
+    const artifactDir = path.join(tmpBase, 'artifacts');
+    const delta = collectGitTreeDeltaDiff(dir, t1.treeSha, t2.treeSha, {
+      ownedFiles: ['b.js'],
+      artifactDir,
+      auditRound: 2,
+    });
+
+    assert.equal(delta.status, 'ok');
+    assert.equal(delta.source, 'git_tree_delta');
+    assert.ok(delta.changedFiles.includes('b.js'));
+    assert.ok(delta.changedFiles.includes('c.js'));
+    assert.ok(delta.changedFiles.includes('a.js')); // reverted back to base(committed) -> wait: t1 had a=2, t2 has a=1 (committed), so diff t1->t2 shows revert of a
+    assert.match(delta.diffText, /\+export const b = 3; \/\/ R2_FIXED/);
+    assert.match(delta.diffText, /\+export const c = 1; \/\/ R2_NEW/);
+    assert.ok(delta.manifest.files[0].path === 'b.js');
+    assert.ok(delta.manifest.files[0].tier === 0);
+    assert.ok(fs.existsSync(delta.artifactDiffPath));
+    assert.ok(fs.existsSync(delta.artifactManifestPath));
+    assert.equal(fs.statSync(delta.artifactDiffPath).mode & 0o777, 0o600);
+    assert.equal(fs.statSync(delta.artifactManifestPath).mode & 0o777, 0o600);
+    assert.doesNotMatch(fs.readFileSync(delta.artifactDiffPath, 'utf8'), /SHOULD_NOT_LEAK/);
+
+    // When no changes occur between t2 and t2b, delta reports clean delta text
+    const deltaEmpty = collectGitTreeDeltaDiff(dir, t2.treeSha, t2.treeSha, { auditRound: 3 });
+    assert.equal(deltaEmpty.status, 'ok');
+    assert.equal(deltaEmpty.changedFiles.length, 0);
+    assert.match(deltaEmpty.diffText, /No R2 -> R3 delta changes/);
   } finally {
     fs.rmSync(tmpBase, { recursive: true, force: true });
   }

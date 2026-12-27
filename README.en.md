@@ -98,6 +98,12 @@ Full top-down visibility across AGY and your DSH agent swarm with zero patches t
 - **Git Diff Evidence Chain v1**: explicit `git_error` without pretending no changes; 4-tier risk ordering + per-file independent truncation + dual tracked/untracked sensitive filtering + `0600` redacted full diff artifacts mounted into read-only paths; unified `read_file` hints.
 - **Dual Read-Only Policies & Post-Call Write Fingerprint**: `inspect_plus` (default, preserves `/grill-me` scripting depth) and `strict` (read-only allowlist per platform); scoped `read_file` to workspace + artifact paths with credential denies; before/after workspace write fingerprint detects unexpected mutations.
 
+### 5. Incremental Delta Diff, P0 Coverage Gate, Boundary Check & Repo Map (v0.8.0)
+- **R2+ Incremental Delta Diff (External Temp `GIT_INDEX_FILE` Trees)**: Rework rounds receive only the `R(N-1) -> R(N)` delta diff (handles dirty working trees/unborn repos without touching real `.git/index` and never hashes sensitive files into `.git/objects`); full baseline artifact stays available for on-demand `read_file` and `audit-rN-delta.diff` is persisted with `0600`.
+- **Host-Observed P0 Truncation Coverage Gate**: Uses real `stream-json` tool calls (`observedReadFiles` / read-only commands) — never trusting model self-report — to downgrade `PASS` to `NEEDS_FIX` (`COV-1`) if any truncated/omitted P0 core file was not actually inspected; prompts pre-declare `REQUIRED INSPECTION (Truncated P0 Files)`.
+- **Pure-Local `owned_files` Boundary Check**: Zero extra AGY calls; compares changed files against declared `owned_files` / `read_only_files` and surfaces out-of-bounds and read-only violations directly into the audit prompt, Markdown, and `boundary_check`.
+- **Lightweight Pre-Scan Repo Map**: Hard-capped at 400ms / depth 3 / 120 entries / 4500 chars, excluding sensitive files, build/dependency dirs, and symlinks; pre-fed into round-1 `/grill-me` and standalone planning (skipped when resuming a grill conversation).
+
 ## Compliance & Account Safety
 
 A common question when integrating Google Antigravity (`agy`) with external orchestrators is whether it risks violating Google policies or triggering account suspension. `dsh-agy-pilot` is architected from day one to stay strictly aligned with the [Google Antigravity Terms of Service](https://antigravity.google/terms/):
@@ -229,6 +235,8 @@ Most preferences can be toggled live from the hover popover. Profile-level defau
     timeoutMs: 900000                # Single AGY invocation timeout (ms; use outer > 900000 if wrapped in run_code)
     readOnlyPolicy: inspect_plus      # Read-only policy: inspect_plus (default) | strict
     allowSshInspect: false           # Allow ssh/scp/rsync during read-only phases (default false)
+    strictCoverageGate: true         # Strict P0 truncated-file inspection coverage gate (default true)
+    enableRepoMap: true              # Pre-feed lightweight Repo Map before planning/first grill round (default true)
     maxDiffChars: 45000              # Inline git diff cap sent to audit
 ```
 
