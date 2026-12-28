@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>Google Antigravity (<code>agy</code>) 架构师领航 × DeepSeek Harness (<code>dsh</code>) 并发蜂群编排插件</b><br />
-  <sub>Intent Interview (<code>/grill-me</code>) · Read-Only Planning · Concurrent DSH Swarm · Top-Down SVG DAG Command Tab · Native Fleet Projection · Independent Audit Loop</sub>
+  <sub>Intent Interview (<code>/grill-me</code>) · Read-Only Planning · Concurrent DSH Swarm · Independent Audit & Rework Loop · Shadow Fleet Projection & Top-Down Pilot Command View</sub>
 </p>
 
 <p align="center">
@@ -71,38 +71,21 @@
   - **意图预处理切换**：一键切换 **`拷问 Grill`**（默认） / **`深思 Boost`** / **`直出`**，拷问模式支持切换 **`AGY（同规划模）`** 或 **`DSH（省额度）`**；
   - **实时 5 小时 & 周额度监控**：调用 `agy usage --json`（60s TTL 缓存 + 后台预热 + 并发去重），以绿/橙/红进度条展示剩余百分比、倒计时与北京时间（CST）重置时刻，并自动高亮当前模型对应的额度组。
 
-### 2. 顶层「领航全景」SVG DAG 战情室 & 原生「编队」自动入编（v0.6.x 新增）
-彻底打通 AGY 与 DSH 蜂群的全景可视闭环，无需修改任何 DSH 核心或 `@local/dsh-context` 代码：
-- **独立「领航全景」Tab（`conversation.view`）**：以三层自顶向下战情室拓扑实时俯视全局：
-  - **Tier 0 顶层领航官（AGY）**：紧凑 `98px` 指挥栏，呈现模型与思考强度、一行摘要（可展开全文）及 4 段流水线（`① 拷问` / `② 拆解` / `③ 闸门` / `④ 终审`）+ 轨迹直跳按钮；
-  - **Tier 1 DSH 主控**：展示主控真实 Token、`¥` 费用、耗时、步数、上下文进度条与在编蜂群规模；
-  - **Tier 2 Wave 1..N 居中依赖 DAG**：自动对 `depends_on` 做传递归约（Transitive Reduction），用彩色三次贝塞尔曲线连接真实上下游；支持**悬停任意任务卡片高亮完整上下游因果链**并淡化无关节点；每张子任务卡直接展示真实 Token、`¥`、耗时、步数、上下文条与文件所有权，点击即钻取子会话；
-  - **可缩放交互画布 & 全屏战情室（v0.6.2）**：首屏按窗口高度智能**自动适配全貌**（小图保持 `100%`，复杂多波次大图自动缩进一屏）；支持 **Mac 触控板双指捏合 / `⌘`（`Ctrl`）+ 滚轮**光标锚点缩放（`30% ~ 180%`，不劫持普通上下滚屏）、**左键拖拽平移**（带 `>4px` 阈值防误触）、双击空白切换全貌/`100%`，右上角悬浮工具条提供 `− / 100% / + / ⊡ 适配全貌 / ⛶ 全屏`（`Esc` 退出全屏），单波宽并发最高 6 列自适应铺开；
-  - **动态追加子代理 & 二层孙智能体递归 DAG（v0.6.3–v0.6.4）**：支持识别计划外动态追加的子代理（左侧青色虚线直连 `追加` 波次，约 5 秒实时轮询刷新）；配合 DSH `最大递归深度 = 2`，全树递归发现并服务端补全二层孙智能体名称/标签/耗时，父任务卡自动亮起可折叠的 **`↳ N孙 ▾/▸`** 胶囊开关并在下方缩进渲染零交叉孙智能体子行，同时在系统提示词中内置二层所有权护栏（允许只读分片 Map-Reduce，严禁多孙并发写同文件）；
-  - **右侧闭环终审回流弧**：从末波右侧带箭头回流至顶层 `④ 终审`，直观呈现「规划 → 主控 → 蜂群 → 终审」完整闭环；顶栏同步汇总 `总计 Token · ¥ · 步数` 与 5h/周配额。
-- **影子子代理自动入编原生「编队」（零额外 DeepSeek 消耗）**：`agy_grill`、`agy_plan`、`agy_audit` 执行时自动向 DSH 持久化标准影子子会话（`origin: "subagent"`、`provider: "antigravity"`），实时在原生「编队 → Agent 网络」亮起运行脉冲、保留真实耗时与只读工具步骤轨迹，支持点击钻取完整对话与旧任务一键幂等补录（`POST /api/agy-pilot/sync-fleet`）。
+### 2. 原生「编队」影子入编 & 「🧭 领航全景」顶层上帝视角（v0.6.0）
+- **原生「编队」影子子会话投影（零额外 DeepSeek 费用）**：每次运行 `agy_grill` / `agy_plan` / `agy_audit`，插件自动通过 DSH 原生持久化接口创建真实只读影子子会话（`origin: "subagent"`，`provider: "antigravity"`），实时写入 AGY 读仓步骤、真实 Token 统计与完整计划/审计报告：
+  - 无需修改 `dsh-context`，**AGY 节点（`agy-grill` / `agy-architect` / `agy-auditor-r1`）自动出现在原生「编队 → Agent 网络」**，运行中实时呼吸闪烁，点击节点直接钻取完整 AGY 轨迹；
+  - 历史已完成会话可在「领航全景」里**一键同步入编**（幂等无重复），且绝不误计 DeepSeek 人民币账单。
+- **专属「🧭 领航全景」顶层指挥台 Tab**（挂载于 `conversation.view`）：
+  - 以 **👑 顶层 AGY 领航官 → 🎯 中层 DSH 主控调度官 → 🐝 底层按 Wave 波次展开的蜂群任务矩阵** 三层金字塔俯视全局；
+  - 实时联动 DSH `sessions.list`，把规划中的 `T1..TN` 自动匹配到真实子 Agent 状态卡片（运行中/已完成/文件所有权），点击任意节点直接跳转进入对应子会话。
 
 ### 3. 安全与工程护栏
 - **严格同源鉴权**：所有 Web API（`/api/agy-pilot/state`、`/mode`、`/usage`、`/models`、`/overview`、`/sync-fleet`）均注册在 DSH 原生 `ctx.connection.fetch` 共享连接通道上，**零 `isLoopbackRequest` 免鉴权绕过**，未鉴权请求一律 `HTTP 401`。
 - **只读规划与审计硬约束**：每次调用 `agy -p` 自动生成临时 `--settings` 权限文件，显式允许只读探查，同时**硬拒绝**对目标工作区的写入（`write_file(<cwd>/**)`）及变更类 git/fs 命令。
-- **全平台原生支持（macOS / Linux / WSL2 / Windows 原生，v0.6.5）**：自动识别官方 Windows 安装路径 `%LOCALAPPDATA%\agy\bin\agy.exe` 及 `.exe`/`.cmd` 优先级；跨平台 `PATH` 分隔符（`;` / `:`）与 Windows `Path` 大小写保护；统一通过官方 `--input-format stream-json` 经由 `stdin` 传输提示词与大段 `git diff`，彻底消除 Windows 8KB/32KB 命令行长度上限与 `cmd.exe` 转义问题，并同步覆盖 Windows 写/删只读护栏。
 - **SSH 环境防掉登**：调用 `agy` 子进程时自动剥离 `SSH_CONNECTION / SSH_CLIENT / SSH_TTY`，避免 macOS 下经 SSH 启动时无法读取 Keychain OAuth 凭据。
 - **原子落盘**：会话模式、模型偏好与任务运行记录均以 `0600` 权限原子写入 `$DSH_HOME/agy-pilot/`，不落盘任何明文密钥。
 
 ---
-
-### 4. 工程可靠性与证据链加固（v0.7.0）
-- **入口硬状态机与轮次语义统一**： 在入口硬拦非法阶段（）、已完成/超轮次重审（ / ）与空 （）；支持显式  人工逃生； 统一为总审计轮数（含初审）； 自动校准  与 blocker/major/未过验收项的一致性并确定性派生 ；审计异常回滚保留原  并落盘结构化 。
-- **真实单轮挂钟耗时、取消归因与真实阅读记录**：分离宿主挂钟耗时  与 CLI 累计值 （修复  耗时漂移）；统一 （ /  /  /  等）；从  真实采集 。
-- **非 Git 目录 manifest-first 轻量基线**：对非 Git 工作区拍轻量指纹基线（5000 文件/深度 8/3s/64KB 单文件/4MB pre-image/50MB LRU 总盘），强制排除敏感文件名、symlink 与构建/依赖目录，超限诚实降级 /；顺修空 Git 仓  识别。
-- **Git Diff 证据链 v1**： 失败显式报  不伪装无变更；按 4 档风险 tier 排序 + 按文件独立截断 + tracked/untracked 双向敏感过滤；无损脱敏全量工件落盘  并自动加入只读允许路径；截断提示统一 。
-- **只读权限双档制与事后零副作用校验**：（默认，保留只读脚本探查深度）与 （纯只读命令白名单）分平台规则； 收敛至工作区与工件目录并拒绝敏感凭据；执行前后比对工作区写指纹，检出意外写入并告警。
-
-### 5. 增量 Diff、P0 覆盖门禁、越界抓包与 Repo Map（v0.8.0）
-- **R2+ 增量 Diff（外部临时 `GIT_INDEX_FILE` 树快照）**：返工复审只展示 `R(N-1) -> R(N)` 增量 diff（支持脏主仓/空仓且绝不污染真实 `.git/index` 或把敏感文件写入 `.git/objects`）；全量基线工件仍保留供按需 `read_file`，增量工件 `audit-rN-delta.diff` 以 `0600` 落盘。
-- **真实 `observedReadFiles` 截断 P0 覆盖门禁**：宿主依据 `stream-json` 真实工具调用（绝不信模型自报），若被截断/省略的 P0 核心文件未通过 `read_file`/工件读取/只读命令实际核查，自动将 `PASS` 降级为 `NEEDS_FIX` 并附 `COV-1` 问题；Prompt 提前列出 `REQUIRED INSPECTION (Truncated P0 Files)`。
-- **纯本地 `owned_files` 越界抓包**：0 额外 AGY 调用，自动比对变更文件与计划 `owned_files`/`read_only_files`，越界与只读越界项自动写入终审 Prompt、Markdown 与 `boundary_check` 返回值。
-- **规划前轻量目录地图 Repo Map**：400ms / 深度 3 / 120 条目 / 4500 字符硬预算，排除敏感文件、依赖/产物目录与 symlink；首轮 `/grill-me` 与独立规划自动预喂目录树、`package.json` 摘要、README 标题与脱敏 Git 快照，复用 `grill_id` 续接时不重复注入。
 
 ## 合规与账号安全说明（为什么合规、避免风控风险）
 
@@ -116,6 +99,10 @@
    - 仅在用户主动发起复杂任务的**头尾（意图对齐 / 架构规划 / 终审）**低频调用 AGY，中段高频并发编码由 DSH 自身小队承担；
    - 额度与模型列表查询内置 **60s / 300s 缓存与并发去重**，避免高频轮询触发限流，并在悬停浮层主动提示当前剩余额度以便合理节制使用。
 
+> **Google Antigravity 官方 FAQ 原文背书（[antigravity.google/docs/faq](https://antigravity.google/docs/faq)）**：
+>
+> *"Running the unmodified Antigravity harness through its supported interfaces is permitted—including wrapping it with a third-party UI (for example, via Agent Client Protocol), calling it as a tool or subagent from another harness, using the Antigravity CLI in headless mode, or configuring it through supported customization and extension mechanisms..."*
+>
 > **免责提示**：本插件为独立开源社区集成工具，非 Google 官方出品。请始终在本人合法授权的个人/企业 Antigravity 账号下按正常开发频率使用，勿用于自动化刷量、转售代理或任何违反 Google Antigravity 服务条款的场景。
 
 ---
@@ -124,18 +111,11 @@
 
 1. **DeepSeek Harness（DSH）**：`>= 0.3.0-rc.4` 或 `0.4.x`（Node.js `>= 22`）
 2. **Google Antigravity CLI（`agy`）**：安装并与 DSH 运行在同一台主机上，并完成登录：
-   - **macOS / Linux / WSL2**：
-     ```bash
-     curl -fsSL https://antigravity.google/cli/install.sh | bash
-     agy login
-     agy login --status
-     ```
-   - **Windows 原生（PowerShell）**（默认安装到 `%LOCALAPPDATA%\agy\bin\agy.exe`，v0.6.5 自动识别）：
-     ```powershell
-     irm https://antigravity.google/cli/install.ps1 | iex
-     agy login
-     agy login --status
-     ```
+   ```bash
+   curl -fsSL https://antigravity.google/cli/install.sh | bash
+   agy login
+   agy login --status
+   ```
 
 ---
 
@@ -229,16 +209,36 @@ pnpm install --ignore-scripts
     auditSessionMode: fresh          # 首次终审：fresh（独立冷酷审稿）| resume_plan（复用规划会话）
     defaultIntentMode: grill         # 默认意图预处理：grill | boost | direct
     defaultGrillEngine: agy          # 默认拷问引擎：agy | dsh
+    defaultComputeProfile: balanced  # 算力规划档位：balanced | local_abundant
+    modelConstraints: []             # 可选本地模型并发/禁孙代理/禁静默降级声明
     maxGrillRounds: 5                # 意图拷问最大轮次（1-8）
     defaultConfirmBeforeExecute: true
-    maxReviewRounds: 2               # 最大审计总轮数（含初审，默认 2 = 1 初审 + 1 复审；1-5）
-    timeoutMs: 900000                # 单次 AGY 调用超时（毫秒，默认 15 分钟；若经 run_code 包裹须设外层 > 900000）
-    readOnlyPolicy: inspect_plus      # 只读权限策略：inspect_plus（默认）| strict（纯只读命令白名单）
-    allowSshInspect: false           # 是否允许只读阶段执行 ssh/scp/rsync（默认关）
-    strictCoverageGate: true         # P0 截断文件真实阅读覆盖门禁（默认开启）
-    enableRepoMap: true              # 规划/首轮拷问前预喂轻量目录地图 Repo Map（默认开启）
+    maxReviewRounds: 2               # 审计总轮数上限（含初审，1-5）
+    checkpointReviewModel: ""        # 中段体检模型（留空沿用审计/规划模型）
+    maxCheckpointReviews: 3          # 单次任务最大 AGY 中段体检次数（1-6）
+    leadWriteGuard: block            # D0 主控写源码护栏：block（硬拦截）| warn（仅提醒）| off
+    leadReadStreakThreshold: 3       # D0 主控连续直读源码早刹阈值（2-10，健康轮次 0 消耗）
+    timeoutMs: 900000                # 单次 AGY 调用超时（毫秒，默认 15 分钟）
     maxDiffChars: 45000              # 传入终审的内联 git diff 上限
 ```
+
+### v0.9.0 规划治理与执行闭环升级
+- **双算力档位 (`computeProfile`)**：默认 `balanced`（竖切稳健、控规模），可一键切 `local_abundant`（本地充沛算力：解锁竖切深迭、`best_of_n` 多候选赛马、`simulation` 大规模真值仿真，仍禁止大爆炸瀑布与同源评审戏剧）；支持 `/agy-pilot profile balanced|local_abundant`。
+- **非 Git 三层自动兜底**：新建子项目（`project_init_dir`）自动写安全 `.gitignore` + `git init` + 零配置波次 commit；存量非 Git 目录自动拍波次增量快照（零污染原目录）；巨型混合目录拒绝建 `.git`。
+- **零 AGY 消耗本地波次闸门 (`agy_wave_checkpoint`)**：每波结束检查 `owned_files` 越界、自动记录 Git/快照检查点、命中 `milestone_stop_after_wave` 时机械停靠 (`checkpoint_paused`)；提供只读 `preview_rollback`（破坏性写盘回滚留待 v0.9.1 专项验证后启用）。
+- **轻量 Schema 软预警与模型护栏 (`modelConstraints`)**：超规模/评审占比过高/孙代理过多/无上限循环门禁时在确认卡红黄灯预警（不硬卡死）；受限模型自动按波次限并发、禁孙代理，并在协议层禁止刷探针与静默降级。
+- **中途修订 (`agy_amend_plan`) 与跨会话接力 (`continue_from_run_id`)**：中途裁撤任务或调整验收标准后，`agy_audit` 自动按最新合同审查、看板标灰已裁撤节点；新规划自动将同会话未确认旧计划标 `superseded`；新会话可继承 `handoffSummary` 无缝接力下一里程碑。
+- **看板三段式匹配修复**：协议强制子代理名带 `T<n>-` 前缀，`client.js` 增加 `T<n>` → 唯一角色 slug → 唯一词元重叠三段式匹配，彻底告别任务卡全灰进「追加」。
+
+### v0.9.1 事件驱动中段体检与「一键纠偏卡」
+- **事件驱动 AGY 中段体检（`agy_wave_checkpoint(ai_review=true)`）**：不做高频轮询，仅在两类高价值节点触发（① 首次出 E2E 截图/首版集成工件；② 连续报错熔断），用 `read_file` 实看本地截图/参考图与语义证据，输出三态 `CONTINUE / STEER / HALT` 与可选 `suggested_amendment`（`maxCheckpointReviews` 默认 3 次上限）。
+- **「一键纠偏 / 高危停机卡」与鉴权路由 `POST /api/agy-pilot/steer`**：`STEER / HALT` 时自动停靠 `checkpoint_paused` 并落盘 `pending_steer`（**绝不自动覆盖 Goal**）；在「领航全景」展示可编辑纠偏指令、投递模式（`排队 Queue` / `插队 Steer`）、可选同步修订合同按钮，人工确认后直投 DSH 主控；若当前会话未活跃则返回 `409 AGENT_NOT_ACTIVE` 并提示一键复制。
+- **工件路径安全净化**：`sanitizeCheckpointArtifactPaths` 严格拦截敏感文件名、非法后缀、路径穿越/符号链接逃逸、超大文件并限制最多 8 个路径；非工作区参考图父目录按需注入 `extraReadPaths`。
+
+### v0.9.2 D0 主控防写码硬护栏与规划消胶水
+- **D0 主控写前硬拦（`ctx.tools.guard`）**：在 `swarm_parallel` 执行阶段，通过 DSH 原生 `ctx.tools.guard`（同时覆盖直调与 PTC `run_code` 子调用）硬拦截 D0 主控使用 `write` / `edit` / `apply_patch` / `str_replace_editor` 改写业务源码或子任务 `owned_files`，以及通过 `bash` 重定向/内联脚本写源码；**完全不误伤 D1/D2 子代理（`delegationDepth >= 1`）、`serial_steps`、文档简报（`docs/`、`*.md`）与 `git commit`/测试验证**。可按 `leadWriteGuard: block | warn | off` 配置。
+- **健康轮次 0 消耗连读源码早刹（`tools/post-execute`）**：平时不追加任何 token；仅当 D0 主控在 `swarm_parallel` 下连续直读源码达到 `leadReadStreakThreshold`（默认 3 份）时，在 turn 末尾通过 `additionalContexts` 注入一条简短早刹提醒，并在派发 `subagent` / 波次检查点后自动清零。
+- **规划层消胶水（`buildPlanPrompt`）**：禁止波次间遗留“无主胶水层/共享底座活”，强制将资产拉取、公共加载器、SW 缓存等拆为独立具名 `T0`/`T_prep` 任务并明确 `owned_files`，避免 D0 主控空闲顺手下场写码。
 
 ---
 
@@ -247,16 +247,15 @@ pnpm install --ignore-scripts
 ```text
 dsh-agy-pilot/
 ├── index.js                # Cordis 宿主入口与 Config Schema
-├── client.js               # DSH Web 按钮、实时进度条、悬停控制浮层与「领航全景」SVG DAG Tab
+├── client.js               # DSH Web 按钮与悬停模型/强度/额度浮层
 ├── cordis.patch.yml        # Bundle 自动挂载配置
 ├── lib/
 │   ├── host-core.mjs       # 工具、斜杠命令、系统提示词与鉴权 HTTP 路由核心
-│   ├── shadow-session.mjs  # AGY 影子子会话投影器（零额外费用入编原生「编队」与历史回填）
 │   ├── agy-runner.mjs      # agy CLI 子进程封装（stream-json / usage / models / 只读权限）
 │   ├── schemas.mjs         # JSON Schema 契约、DAG 冲突分离与 Markdown 渲染
 │   ├── git-worktree.mjs    # 双轨 Git 识别、外层任务 Worktree 与 Diff 采集
 │   └── state-store.mjs     # 0600 原子持久化（会话模式 / 偏好 / 任务与拷问记录）
-└── tests/                  # 基于 Node 原生 node:test 的单元测试套件（20 项测试）
+└── tests/                  # 基于 Node 原生 node:test 的单元测试套件
 ```
 
 运行语法检查与单元测试（零外部依赖）：

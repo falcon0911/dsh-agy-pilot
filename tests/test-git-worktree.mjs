@@ -4,7 +4,16 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { inspectRepo, prepareTaskWorktree, collectWorktreeDiff, captureGitWorktreeTreeSha, collectGitTreeDeltaDiff, SENSITIVE_NAME_RE } from '../lib/git-worktree.mjs';
+import {
+  inspectRepo,
+  prepareTaskWorktree,
+  collectWorktreeDiff,
+  captureGitWorktreeTreeSha,
+  collectGitTreeDeltaDiff,
+  initSubprojectGit,
+  commitWaveCheckpoint,
+  SENSITIVE_NAME_RE,
+} from '../lib/git-worktree.mjs';
 
 function git(args, cwd) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -333,6 +342,76 @@ test('collectGitTreeDeltaDiff captures only R2 delta changes between tree1 and t
     assert.equal(deltaEmpty.changedFiles.length, 0);
     assert.match(deltaEmpty.diffText, /No R2 -> R3 delta changes/);
   } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+});
+
+test('initSubprojectGit and commitWaveCheckpoint work with zero global git config, skip sensitive files, and refuse unsafe dirs', () => {
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-subproj-git-'));
+  const prevGlobal = process.env.GIT_CONFIG_GLOBAL;
+  const prevNoSystem = process.env.GIT_CONFIG_NOSYSTEM;
+  try {
+    process.env.GIT_CONFIG_GLOBAL = '/dev/null';
+    process.env.GIT_CONFIG_NOSYSTEM = '1';
+
+    const parentDir = path.join(tmpBase, 'mixed-parent');
+    fs.mkdirSync(parentDir, { recursive: true });
+    fs.writeFileSync(path.join(parentDir, 'random-note.txt'), 'leave me untracked\n');
+
+    // Refuse traversal
+    assert.equal(initSubprojectGit({ parentDir, subDir: '../evil' }).reason, 'invalid_subdir');
+    assert.equal(initSubprojectGit({ parentDir, subDir: '/tmp/abs' }).reason, 'invalid_subdir');
+    assert.equal(initSubprojectGit({ parentDir, subDir: '.' }).reason, 'invalid_subdir');
+
+    // Refuse preexisting dir with nested .git
+    const nestedDir = path.join(parentDir, 'has-nested');
+    fs.mkdirSync(path.join(nestedDir, 'inner', '.git'), { recursive: true });
+    assert.equal(initSubprojectGit({ parentDir, subDir: 'has-nested' }).reason, 'refused_preexisting_mixed_dir');
+
+    // Refuse preexisting dir with >500 files
+    const hugeDir = path.join(parentDir, 'huge-app');
+    fs.mkdirSync(hugeDir, { recursive: true });
+    for (let i = 0; i < 502; i++) {
+      fs.writeFileSync(path.join(hugeDir, `f${i}.txt`), 'x');
+    }
+    assert.equal(initSubprojectGit({ parentDir, subDir: 'huge-app' }).reason, 'refused_preexisting_mixed_dir');
+
+    // Initialize brand-new subproject cleanly (parent remains non-git)
+    const initRes = initSubprojectGit({ parentDir, subDir: 'new-app' });
+    assert.equal(initRes.initialized, true);
+    assert.ok(initRes.headCommit && initRes.headCommit.length === 40);
+    assert.equal(inspectRepo(parentDir).isGit, false);
+
+    // Refuse initializing inside a git parent
+    assert.equal(initSubprojectGit({ parentDir: initRes.repoRoot, subDir: 'nested' }).reason, 'parent_already_git');
+
+    // Wave commit excludes sensitive files (including pre-staged sensitive file) and commits normal files
+    fs.writeFileSync(path.join(initRes.repoRoot, 'app.js'), 'export const ok = true;\n');
+    fs.writeFileSync(path.join(initRes.repoRoot, 'id_rsa'), 'FAKE_KEY_MATERIAL_DO_NOT_LEAK\n');
+    fs.writeFileSync(path.join(initRes.repoRoot, '.env'), 'FAKE_API_KEY=DO_NOT_COMMIT\n');
+    execFileSync('git', ['add', '-f', '.env'], { cwd: initRes.repoRoot, stdio: 'ignore' });
+
+    const cp1 = commitWaveCheckpoint({ repoRoot: initRes.repoRoot, wave: 1, summary: 'initial code', runId: 'ap-test' });
+    assert.equal(cp1.committed, true);
+    assert.equal(cp1.filesCommitted, 1);
+    // Pre-staged .env was explicitly unstaged; untracked id_rsa was already blocked by .gitignore
+    assert.ok(cp1.skippedSensitiveFiles.includes('.env'));
+
+    const trackedFiles = git(['ls-files'], initRes.repoRoot).split(/\r?\n/).filter(Boolean);
+    assert.ok(trackedFiles.includes('.gitignore'));
+    assert.ok(trackedFiles.includes('app.js'));
+    assert.equal(trackedFiles.includes('.env'), false);
+    assert.equal(trackedFiles.includes('id_rsa'), false);
+
+    // Second wave with no changes returns committed=false no_changes
+    const cpNoop = commitWaveCheckpoint({ repoRoot: initRes.repoRoot, wave: 2, summary: 'noop', runId: 'ap-test' });
+    assert.equal(cpNoop.committed, false);
+    assert.equal(cpNoop.reason, 'no_changes');
+  } finally {
+    if (prevGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = prevGlobal;
+    if (prevNoSystem === undefined) delete process.env.GIT_CONFIG_NOSYSTEM;
+    else process.env.GIT_CONFIG_NOSYSTEM = prevNoSystem;
     fs.rmSync(tmpBase, { recursive: true, force: true });
   }
 });

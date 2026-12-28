@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   captureNonGitBaseline,
+  captureNonGitWaveCheckpoint,
   diffNonGitBaseline,
   pruneOldSnapshots,
 } from '../lib/non-git-snapshot.mjs';
@@ -133,6 +134,44 @@ test('pruneOldSnapshots evicts oldest non-active snapshots over disk cap and kee
     assert.deepEqual(res.removed, ['old-run', 'mid-run']);
     assert.ok(fs.existsSync(path.join(snapRoot, 'active-run')));
     assert.equal(fs.existsSync(path.join(snapRoot, 'old-run')), false);
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+});
+
+test('captureNonGitWaveCheckpoint tracks wave delta and flags partial snapshots as not rollbackEligible', () => {
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-nongit-wave-'));
+  try {
+    const workDir = path.join(tmpBase, 'proj');
+    const stateDir = path.join(tmpBase, 'state');
+    fs.mkdirSync(workDir, { recursive: true });
+    fs.writeFileSync(path.join(workDir, 'a.txt'), 'v1\n');
+
+    const base = captureNonGitBaseline({ workDir, runId: 'ap-wave1', stateDir });
+    fs.writeFileSync(path.join(workDir, 'a.txt'), 'v2\n');
+    const w1 = captureNonGitWaveCheckpoint({
+      workDir,
+      runId: 'ap-wave1',
+      wave: 1,
+      stateDir,
+      baselinePath: base.baselinePath,
+    });
+    assert.equal(w1.coverage, 'complete');
+    assert.equal(w1.rollbackEligible, true);
+    assert.ok(w1.changedFiles.some((f) => f.includes('a.txt')));
+    assert.ok(fs.existsSync(w1.snapshotPath));
+
+    fs.writeFileSync(path.join(workDir, 'b.txt'), 'new\n');
+    const w2Partial = captureNonGitWaveCheckpoint({
+      workDir,
+      runId: 'ap-wave1',
+      wave: 2,
+      stateDir,
+      prevSnapshotPath: w1.snapshotPath,
+      budget: { maxFiles: 1, preImageMaxTotalBytes: 0 },
+    });
+    assert.equal(w2Partial.coverage, 'partial');
+    assert.equal(w2Partial.rollbackEligible, false);
   } finally {
     fs.rmSync(tmpBase, { recursive: true, force: true });
   }

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import { applyAgyPilot, MODE_PATH, MODELS_PATH, STATE_PATH, USAGE_PATH } from '../lib/host-core.mjs';
+import { applyAgyPilot, MODE_PATH, MODELS_PATH, STATE_PATH, STEER_PATH, USAGE_PATH } from '../lib/host-core.mjs';
 
 function createMockCordisCtx() {
   const tools = new Map();
@@ -14,6 +14,8 @@ function createMockCordisCtx() {
   const sections = [];
   const contexts = [];
   const disposers = [];
+  const guards = [];
+  const listeners = new Map();
 
   const ctx = {
     effect(fn) {
@@ -24,10 +26,26 @@ function createMockCordisCtx() {
     inject(services, cb) {
       cb(ctx);
     },
+    on(event, fn) {
+      const arr = listeners.get(event) || [];
+      arr.push(fn);
+      listeners.set(event, arr);
+      return () => {
+        const idx = arr.indexOf(fn);
+        if (idx >= 0) arr.splice(idx, 1);
+      };
+    },
     tools: {
       register(def) {
         tools.set(def.name, def);
         return () => tools.delete(def.name);
+      },
+      guard(fn) {
+        guards.push(fn);
+        return () => {
+          const idx = guards.indexOf(fn);
+          if (idx >= 0) guards.splice(idx, 1);
+        };
       },
     },
     systemPrompt: {
@@ -57,7 +75,7 @@ function createMockCordisCtx() {
     logger: { warn() {} },
   };
 
-  return { ctx, tools, commands, routes, sections, contexts, disposers };
+  return { ctx, tools, commands, routes, sections, contexts, disposers, guards, listeners };
 }
 
 test('full lifecycle: toggle mode -> agy_plan -> confirm -> agy_audit NEEDS_FIX -> rework -> PASS + escalation', async () => {
@@ -237,8 +255,10 @@ test('full lifecycle: toggle mode -> agy_plan -> confirm -> agy_audit NEEDS_FIX 
       { runner: mockRunner },
     );
 
-    assert.equal(tools.size, 5);
+    assert.equal(tools.size, 7);
     assert.ok(tools.has('agy_grill'));
+    assert.ok(tools.has('agy_wave_checkpoint'));
+    assert.ok(tools.has('agy_amend_plan'));
     assert.ok(commands.has('team-run'));
     assert.ok(commands.has('grill-run'));
     assert.ok(commands.has('agy-pilot'));
@@ -924,4 +944,683 @@ test('v0.8.0: R2+ incremental delta diff, truncation coverage gate, owned_files 
   } finally {
     fs.rmSync(tmpBase, { recursive: true, force: true });
   }
+});
+
+test('v0.9.0 lifecycle: computeProfile, auto-supersede, subproject git init, wave checkpoint pause/resume, preview/reserved rollback, amend -> audit, and cross-session continue_from_run_id', async () => {
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v090-test-'));
+  try {
+    const parentDir = path.join(tmpBase, 'mixed-non-git');
+    fs.mkdirSync(parentDir, { recursive: true });
+    let capturedPlanOpts = [];
+    let capturedAuditRun = null;
+
+    const mockRunner = {
+      async checkAgyHealth() {
+        return { ok: true, agyBin: '/fake/agy', statusText: 'ok' };
+      },
+      async fetchAgyUsage() {
+        return { ok: true, fetchedAt: new Date().toISOString(), groups: [], description: '', error: null };
+      },
+      async fetchAgyModels() {
+        return { ok: true, fetchedAt: new Date().toISOString(), families: [], flatModels: [], error: null };
+      },
+      async runAgyPlan(opts) {
+        capturedPlanOpts.push(opts);
+        return {
+          conversationId: `conv-p-${capturedPlanOpts.length}`,
+          wallDurationSeconds: 1.2,
+          agyCumulativeDurationSeconds: 1.2,
+          durationSource: 'wall',
+          structuredOutput: {
+            summary: '新建子项目并设停靠点',
+            execution_mode: 'swarm_parallel',
+            risk_level: 'medium',
+            needs_worktree: false,
+            project_init_dir: capturedPlanOpts.length <= 2 ? 'math-island' : '',
+            milestone_stop_after_wave: 1,
+            interface_contracts: ['IC: core exports render()'],
+            tasks: [
+              { id: 'T1', title: 'core', wave: 1, depends_on: [], role: 'core-dev', owned_files: ['src/core.js'], read_only_files: [], instructions: 'build core', verify_cmd: '' },
+              { id: 'T2', title: 'extra wave2', wave: 2, depends_on: ['T1'], role: 'ui-dev', owned_files: ['src/ui.js'], read_only_files: [], instructions: 'build ui', verify_cmd: '' },
+            ],
+            global_verify_cmds: ['echo full-check'],
+            acceptance_criteria: ['full-criteria-orig'],
+            risks: [],
+          },
+        };
+      },
+      async runAgyAudit({ run }) {
+        capturedAuditRun = run;
+        return {
+          conversationId: 'conv-audit-v090',
+          wallDurationSeconds: 1.0,
+          agyCumulativeDurationSeconds: 1.0,
+          durationSource: 'wall',
+          observedReadFiles: [],
+          toolSteps: [],
+          readonlyViolation: { detected: false, summary: '' },
+          structuredOutput: {
+            verdict: 'PASS',
+            score: 94,
+            summary: 'mvp ok',
+            acceptance_check: [{ criterion: 'mvp-only', met: true, evidence: 'verified' }],
+            issues: [],
+            next_action: 'deliver',
+          },
+        };
+      },
+    };
+
+    const { ctx, tools, commands, routes } = createMockCordisCtx();
+    applyAgyPilot(
+      ctx,
+      {
+        stateDir: path.join(tmpBase, 'state'),
+        maxReviewRounds: 2,
+        enableRepoMap: false,
+        modelConstraints: [{ pattern: 'Qwen*', maxConcurrency: 1, allowGrandchildren: false }],
+      },
+      { runner: mockRunner },
+    );
+
+    // 1. POST /api/agy-pilot/models updates computeProfile & /agy-pilot profile command works
+    const pPost = await (
+      await routes.get(MODELS_PATH).fetch(
+        new Request('http://localhost/api/agy-pilot/models', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ computeProfile: 'local_abundant' }),
+        }),
+      )
+    ).json();
+    assert.equal(pPost.ok, true);
+    assert.equal(pPost.computeProfile, 'local_abundant');
+
+    const slashRes = await commands.get('agy-pilot').handler({ rawInput: 'profile balanced', agent: { session: { id: 's-v090' } } });
+    assert.equal(slashRes.kind, 'success');
+    assert.match(slashRes.text, /balanced/);
+
+    const agent1 = { session: { id: 's-v090', cwd: parentDir } };
+
+    // 2. Plan #1 left awaiting_confirmation, then Plan #2 auto-supersedes Plan #1
+    const plan1 = await tools.get('agy_plan').execute({ task: 'first draft', auto_confirm: false }, { agent: agent1 });
+    assert.equal(plan1.phase, 'awaiting_confirmation');
+    const plan2 = await tools.get('agy_plan').execute(
+      { task: 'second draft', compute_profile: 'local_abundant', auto_confirm: false },
+      { agent: agent1 },
+    );
+    assert.deepEqual(plan2.superseded_run_ids, [plan1.run_id]);
+    assert.equal(capturedPlanOpts[1].computeProfile, 'local_abundant');
+
+    // Audit blocked on superseded run
+    await assert.rejects(
+      () => tools.get('agy_audit').execute({ run_id: plan1.run_id, verification_summary: 'x' }, { agent: agent1 }),
+      (err) => err.code === 'AUDIT_PHASE_BLOCKED',
+    );
+
+    // 3. Approve plan2 -> safely initializes git ONLY inside math-island/ (parentDir stays non-git)
+    const approved = await tools.get('agy_confirm_plan').execute(
+      { run_id: plan2.run_id, action: 'approve' },
+      { agent: agent1 },
+    );
+    assert.equal(approved.phase, 'executing');
+    assert.equal(approved.subproject_git?.initialized, true);
+    const subRoot = approved.subproject_git.repoRoot;
+    assert.equal(fs.existsSync(path.join(parentDir, '.git')), false);
+    assert.equal(fs.existsSync(path.join(subRoot, '.git')), true);
+    assert.equal(fs.existsSync(path.join(subRoot, '.gitignore')), true);
+
+    // Simulate Wave 1 work + stray sensitive .env
+    fs.mkdirSync(path.join(subRoot, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(subRoot, 'src', 'core.js'), 'export const render = () => 1;\n');
+    fs.writeFileSync(path.join(subRoot, '.env'), 'FAKE_SECRET=123\n');
+
+    // 4. agy_wave_checkpoint(wave=1) commits non-sensitive file & pauses at milestone_stop_after_wave=1
+    // Also force-stage .env to verify commitWaveCheckpoint unstages sensitive files
+    execFileSync('git', ['add', '-f', '.env'], { cwd: subRoot, stdio: 'ignore' });
+    const cp1 = await tools.get('agy_wave_checkpoint').execute(
+      { run_id: plan2.run_id, wave: 1, completed_task_ids: ['T1'], wave_summary: 'core ready' },
+      { agent: agent1 },
+    );
+    assert.equal(cp1.milestone_pause, true);
+    assert.equal(cp1.phase, 'checkpoint_paused');
+    assert.equal(cp1.checkpoint.committed, true);
+    assert.ok(cp1.checkpoint.skippedSensitiveFiles.includes('.env'));
+
+    // Read-only preview_rollback works; destructive rollback is rejected with ROLLBACK_RESERVED_V091
+    const prevRb = await tools.get('agy_wave_checkpoint').execute(
+      { run_id: plan2.run_id, wave: 1, action: 'preview_rollback' },
+      { agent: agent1 },
+    );
+    assert.equal(prevRb.action, 'preview_rollback');
+    await assert.rejects(
+      () => tools.get('agy_wave_checkpoint').execute({ run_id: plan2.run_id, wave: 1, action: 'rollback' }, { agent: agent1 }),
+      (err) => err.code === 'ROLLBACK_RESERVED_V091',
+    );
+
+    // 5. Resume from checkpoint_paused works
+    const resumed = await tools.get('agy_confirm_plan').execute(
+      { run_id: plan2.run_id, action: 'resume', user_notes: 'continue to MVP check' },
+      { agent: agent1 },
+    );
+    assert.equal(resumed.phase, 'executing');
+
+    // Record wave 1 again (already resumed -> must NOT re-pause)
+    const cp1Again = await tools.get('agy_wave_checkpoint').execute(
+      { run_id: plan2.run_id, wave: 1, completed_task_ids: ['T1'], wave_summary: 'recheck' },
+      { agent: agent1 },
+    );
+    assert.equal(cp1Again.milestone_pause, false);
+
+    // 6. Amend plan mid-flight (drop T2 & replace acceptance criteria) -> audit sees amended contract
+    const amendRes = await tools.get('agy_amend_plan').execute(
+      {
+        run_id: plan2.run_id,
+        reason: 'Stop after Wave 1 MVP',
+        drop_task_ids: ['T2'],
+        acceptance_criteria: ['mvp-only'],
+        global_verify_cmds: ['echo mvp'],
+      },
+      { agent: agent1 },
+    );
+    assert.equal(amendRes.revision, 1);
+    assert.deepEqual(amendRes.skipped_task_ids, ['T2']);
+
+    const auditOut = await tools.get('agy_audit').execute(
+      { run_id: plan2.run_id, verification_summary: 'echo mvp -> 0' },
+      { agent: agent1 },
+    );
+    assert.equal(auditOut.verdict, 'PASS');
+    assert.deepEqual(capturedAuditRun.skippedTaskIds, ['T2']);
+    assert.equal(capturedAuditRun.amendments.length, 1);
+
+    // 7. Cross-session continuation inherits prior handoffSummary & subproject dir
+    const agent2 = { session: { id: 's-v090-clean', cwd: tmpBase } };
+    const plan3 = await tools.get('agy_plan').execute(
+      { task: 'milestone 2 polish', continue_from_run_id: plan2.run_id, auto_confirm: false },
+      { agent: agent2 },
+    );
+    assert.equal(plan3.continued_from_run_id, plan2.run_id);
+    assert.equal(capturedPlanOpts[2].cwd, subRoot);
+    assert.equal(capturedPlanOpts[2].priorHandoff?.runId, plan2.run_id);
+    assert.deepEqual(capturedPlanOpts[2].priorHandoff?.completedWaves, [1]);
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+});
+
+test('client.js 3-pass matchWorkersToPlannedTasks binds T<n>, unique role slug, and token overlap without dumping into unmatchedWorkers', () => {
+  const clientCode = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8');
+  const extract = (name) => {
+    const start = clientCode.indexOf(`function ${name}(`);
+    assert.ok(start >= 0, `missing ${name}`);
+    let i = clientCode.indexOf('{', start);
+    let depth = 0;
+    for (; i < clientCode.length; i++) {
+      if (clientCode[i] === '{') depth += 1;
+      else if (clientCode[i] === '}') {
+        depth -= 1;
+        if (depth === 0) return clientCode.slice(start, i + 1);
+      }
+    }
+    throw new Error(`unclosed function ${name}`);
+  };
+  const snippet = [
+    extract('extractTaskTag'),
+    extract('normSlug'),
+    extract('tokenizeForMatch'),
+    extract('matchWorkersToPlannedTasks'),
+    '({ matchWorkersToPlannedTasks })',
+  ].join('\n');
+  const { matchWorkersToPlannedTasks } = vm.runInNewContext(snippet);
+
+  const tasks = [
+    { id: 'T1', role: 'art-director', title: '3D 美术规范', owned_files: ['docs/ART_BIBLE.md'] },
+    { id: 'T3', role: 'pedagogy-engine', title: '人教版数学图谱', owned_files: ['src/pedagogy/graph.ts'] },
+    { id: 'T4', role: 'gameplay-math', title: '核心答题机关', owned_files: ['src/gameplay/math.ts'] },
+    { id: 'T5', role: 'dev', title: '通用开发A', owned_files: ['src/a.ts'] },
+    { id: 'T6', role: 'dev', title: '通用开发B', owned_files: ['src/b.ts'] },
+  ];
+  const workers = [
+    { id: 'w1', title: 'T1 art bible' },
+    { id: 'w3', title: 'pedagogy-engine' },
+    { id: 'w4', title: 'math engine' },
+    { id: 'w5', title: 'dev' },
+  ];
+  const catNames = new Map([
+    ['w1', 'T1-art'],
+    ['w3', 'pedagogy-engine'],
+    ['w4', 'gameplay-math-worker'],
+    ['w5', 'dev'],
+  ]);
+  const catLabels = new Map([
+    ['w1', 'T1 3D 美术规范'],
+    ['w3', '人教版数学'],
+    ['w4', 'gameplay math engine'],
+    ['w5', 'generic dev'],
+  ]);
+  const { workerByTag, unmatchedWorkers } = matchWorkersToPlannedTasks(tasks, workers, catNames, catLabels);
+  assert.equal(workerByTag.get('T1')?.id, 'w1');
+  assert.equal(workerByTag.get('T3')?.id, 'w3');
+  assert.equal(workerByTag.get('T4')?.id, 'w4');
+  // Ambiguous generic role "dev" matches two tasks -> must NOT misbind, stays unmatched
+  assert.deepEqual(Array.from(unmatchedWorkers, (w) => w.id), ['w5']);
+});
+
+test('v0.9.1 event-driven checkpoint review (ai_review=true) -> STEER/HALT pause, POST /api/agy-pilot/steer send/steer/dismiss/409/cap', async () => {
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v091-cp-test-'));
+  try {
+    const workDir = path.join(tmpBase, 'work');
+    const refDir = path.join(tmpBase, 'refs');
+    fs.mkdirSync(workDir, { recursive: true });
+    fs.mkdirSync(refDir, { recursive: true });
+    fs.writeFileSync(path.join(workDir, 'shot-1.png'), 'FAKEPNGDATA');
+    fs.writeFileSync(path.join(workDir, '.env'), 'FAKE_SECRET=1\n');
+    fs.writeFileSync(path.join(refDir, 'frame_6.png'), 'FAKEREFDATA');
+
+    let reviewCallCount = 0;
+    const capturedReviewArgs = [];
+    const mockRunner = {
+      async checkAgyHealth() {
+        return { ok: true, agyBin: '/fake/agy', statusText: 'ok' };
+      },
+      async fetchAgyUsage() {
+        return { ok: true, fetchedAt: new Date().toISOString(), groups: [], description: '', error: null };
+      },
+      async fetchAgyModels() {
+        return { ok: true, fetchedAt: new Date().toISOString(), families: [], flatModels: [], error: null };
+      },
+      async runAgyPlan() {
+        return {
+          conversationId: 'conv-plan-cp',
+          wallDurationSeconds: 1,
+          agyCumulativeDurationSeconds: 1,
+          durationSource: 'wall',
+          structuredOutput: {
+            summary: '3-wave game',
+            execution_mode: 'swarm_parallel',
+            risk_level: 'medium',
+            needs_worktree: false,
+            interface_contracts: ['IC: hero 3D'],
+            tasks: [
+              { id: 'T1', title: 'w1', wave: 1, depends_on: [], role: 'dev', owned_files: ['a.js'], read_only_files: [], instructions: 'a', verify_cmd: '' },
+              { id: 'T2', title: 'w2', wave: 2, depends_on: ['T1'], role: 'dev', owned_files: ['b.js'], read_only_files: [], instructions: 'b', verify_cmd: '' },
+              { id: 'T3', title: 'w3', wave: 3, depends_on: ['T2'], role: 'dev', owned_files: ['c.js'], read_only_files: [], instructions: 'c', verify_cmd: '' },
+              { id: 'T4', title: 'w4', wave: 4, depends_on: ['T3'], role: 'dev', owned_files: ['d.js'], read_only_files: [], instructions: 'd', verify_cmd: '' },
+            ],
+            global_verify_cmds: ['echo orig'],
+            acceptance_criteria: ['orig-ac'],
+            risks: [],
+          },
+        };
+      },
+      async runAgyCheckpointReview(args) {
+        reviewCallCount += 1;
+        capturedReviewArgs.push(args);
+        if (reviewCallCount === 1) {
+          return {
+            conversationId: 'conv-cp-1',
+            wallDurationSeconds: 2,
+            agyCumulativeDurationSeconds: 2,
+            durationSource: 'wall',
+            observedReadFiles: args.artifactPaths,
+            toolSteps: [],
+            readonlyViolation: { detected: false, summary: '' },
+            structuredOutput: {
+              verdict: 'STEER',
+              confidence: 91,
+              diagnosis: '标题页盖了奶白遮罩且使用了 2D SVG 贴纸',
+              findings: [{ severity: 'blocker', category: 'visual', target: 'TitleScreen.tsx', detail: '去掉遮罩和 2D 贴纸' }],
+              steer_prompt: '【纠偏】立即移除 TitleScreen 奶白遮罩，改用 3D 角色，并裁撤多余专家评审。',
+              suggested_amendment: {
+                reason: 'MVP 停靠收敛',
+                drop_task_ids: ['T2'],
+                acceptance_criteria: ['mvp-3d-title'],
+                milestone_stop_after_wave: 3,
+                notes: 'skip T2',
+              },
+            },
+          };
+        }
+        if (reviewCallCount === 2) {
+          return {
+            conversationId: 'conv-cp-2',
+            wallDurationSeconds: 1.5,
+            agyCumulativeDurationSeconds: 1.5,
+            durationSource: 'wall',
+            observedReadFiles: args.artifactPaths,
+            toolSteps: [],
+            readonlyViolation: { detected: false, summary: '' },
+            structuredOutput: {
+              verdict: 'CONTINUE',
+              confidence: 94,
+              diagnosis: '视觉与进度正常',
+              findings: [],
+              steer_prompt: '',
+              suggested_amendment: { reason: '', drop_task_ids: [], acceptance_criteria: [], milestone_stop_after_wave: 0, notes: '' },
+            },
+          };
+        }
+        return {
+          conversationId: 'conv-cp-3',
+          wallDurationSeconds: 1.2,
+          agyCumulativeDurationSeconds: 1.2,
+          durationSource: 'wall',
+          observedReadFiles: [],
+          toolSteps: [],
+          readonlyViolation: { detected: false, summary: '' },
+          structuredOutput: {
+            verdict: 'HALT',
+            confidence: 99,
+            diagnosis: '连续 500 熔断',
+            findings: [{ severity: 'blocker', category: 'runtime', target: 'Qwen4', detail: 'HTTP 500 x2' }],
+            steer_prompt: '立即暂停 Qwen4 并切换 Epic / 汇报人工。',
+            suggested_amendment: { reason: '', drop_task_ids: [], acceptance_criteria: [], milestone_stop_after_wave: 0, notes: '' },
+          },
+        };
+      },
+    };
+
+    const { ctx, tools, routes } = createMockCordisCtx();
+    const delivered = { followup: [], steer: [] };
+    let liveAgentPresent = true;
+    ctx.agents = {
+      get(sid) {
+        if (!liveAgentPresent) return undefined;
+        return {
+          followup(msg) { delivered.followup.push({ sid, msg }); },
+          steer(msg) { delivered.steer.push({ sid, msg }); },
+        };
+      },
+    };
+
+    applyAgyPilot(
+      ctx,
+      {
+        stateDir: path.join(tmpBase, 'state'),
+        maxCheckpointReviews: 3,
+        enableRepoMap: false,
+      },
+      { runner: mockRunner },
+    );
+    assert.ok(routes.has(STEER_PATH));
+
+    const agent = { session: { id: 'sess-cp-1', cwd: workDir } };
+    const planOut = await tools.get('agy_plan').execute({ task: 'build 3d game', auto_confirm: true }, { agent });
+    assert.equal(planOut.phase, 'executing');
+
+    // 1. Wave 1 ai_review=true -> STEER -> pauses in checkpoint_paused + pending_steer persisted
+    const cp1 = await tools.get('agy_wave_checkpoint').execute(
+      {
+        run_id: planOut.run_id,
+        wave: 1,
+        ai_review: true,
+        trigger: 'milestone_artifacts',
+        artifact_paths: ['shot-1.png', '.env', '../outside.png'],
+        reference_paths: [path.join(refDir, 'frame_6.png')],
+        wave_summary: 'first title shot',
+      },
+      { agent },
+    );
+    assert.equal(cp1.ai_review, true);
+    assert.equal(cp1.phase, 'checkpoint_paused');
+    assert.equal(cp1.milestone_pause, true);
+    assert.equal(cp1.pending_steer?.verdict, 'STEER');
+    assert.equal(cp1.pending_steer?.status, 'pending');
+    // Sanitized artifact paths excluded .env & traversal, passed valid PNG + ref PNG
+    assert.equal(capturedReviewArgs[0].artifactPaths.length, 1);
+    assert.ok(capturedReviewArgs[0].artifactPaths[0].endsWith('shot-1.png'));
+    assert.equal(capturedReviewArgs[0].referencePaths.length, 1);
+    assert.equal(capturedReviewArgs[0].extraReadPaths.length, 1);
+
+    // 2a. Cross-session runId ownership guard -> 409 RUN_SESSION_MISMATCH
+    const mismatchRes = await routes.get(STEER_PATH).fetch(
+      new Request('http://localhost/api/agy-pilot/steer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: 'other-session', runId: planOut.run_id, steerId: cp1.pending_steer.id, action: 'send', message: 'go' }),
+      }),
+    );
+    assert.equal(mismatchRes.status, 409);
+    const mismatchJson = await mismatchRes.json();
+    assert.equal(mismatchJson.code, 'RUN_SESSION_MISMATCH');
+
+    // 2b. Test 409 AGENT_NOT_ACTIVE when session inactive
+    liveAgentPresent = false;
+    const inactiveRes = await routes.get(STEER_PATH).fetch(
+      new Request('http://localhost/api/agy-pilot/steer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: 'sess-cp-1', runId: planOut.run_id, steerId: cp1.pending_steer.id, action: 'send', message: 'go' }),
+      }),
+    );
+    assert.equal(inactiveRes.status, 409);
+    const inactiveJson = await inactiveRes.json();
+    assert.equal(inactiveJson.code, 'AGENT_NOT_ACTIVE');
+    assert.match(inactiveJson.copyText, /go/);
+
+    // 2c. Test synchronous delivery throw -> 409 AGENT_DELIVERY_FAILED and pendingSteer stays pending
+    liveAgentPresent = true;
+    const origFollowup = ctx.agents.get.bind(ctx.agents);
+    ctx.agents.get = (sid) => ({
+      followup() { throw new Error('disposed during delivery'); },
+      steer() { throw new Error('disposed during delivery'); },
+    });
+    const failedRes = await routes.get(STEER_PATH).fetch(
+      new Request('http://localhost/api/agy-pilot/steer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: 'sess-cp-1', runId: planOut.run_id, steerId: cp1.pending_steer.id, action: 'send', message: 'should fail' }),
+      }),
+    );
+    assert.equal(failedRes.status, 409);
+    const failedJson = await failedRes.json();
+    assert.equal(failedJson.code, 'AGENT_DELIVERY_FAILED');
+    assert.match(failedJson.copyText, /should fail/);
+    ctx.agents.get = origFollowup;
+    const stateAfterFail = await (
+      await routes.get(STATE_PATH).fetch(new Request('http://localhost/api/agy-pilot/state?sessionId=sess-cp-1'))
+    ).json();
+    assert.equal(stateAfterFail.activeRun?.pendingSteer?.status, 'pending');
+    assert.equal(stateAfterFail.activeRun?.phase, 'checkpoint_paused');
+
+    // 3. Test POST /api/agy-pilot/steer send with delivery='steer' + applyAmendment=true
+    liveAgentPresent = true;
+    const sendRes = await routes.get(STEER_PATH).fetch(
+      new Request('http://localhost/api/agy-pilot/steer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: 'sess-cp-1',
+          runId: planOut.run_id,
+          steerId: cp1.pending_steer.id,
+          action: 'send',
+          delivery: 'steer',
+          applyAmendment: true,
+          message: '请立即按修订合同推进',
+        }),
+      }),
+    );
+    assert.equal(sendRes.status, 200);
+    const sendJson = await sendRes.json();
+    assert.equal(sendJson.ok, true);
+    assert.equal(sendJson.delivery, 'steer');
+    assert.equal(sendJson.amendmentApplied, true);
+    assert.equal(sendJson.phase, 'executing');
+    assert.equal(delivered.steer.length, 1);
+    assert.equal(delivered.followup.length, 0);
+    assert.equal(delivered.steer[0].msg.content[0].text, '请立即按修订合同推进');
+    assert.deepEqual(sendJson.overview.run.skippedTaskIds, ['T2']);
+    assert.equal(sendJson.overview.run.amendments.length, 1);
+
+    // 4. Wave 2 ai_review=true -> CONTINUE -> stays executing, no pending_steer
+    const cp2 = await tools.get('agy_wave_checkpoint').execute(
+      { run_id: planOut.run_id, wave: 2, ai_review: true, trigger: 'milestone_artifacts' },
+      { agent },
+    );
+    assert.equal(cp2.phase, 'executing');
+    assert.equal(cp2.milestone_pause, false);
+    assert.equal(cp2.pending_steer, undefined);
+
+    // 5. Wave 3 ai_review=true -> HALT -> checkpoint_paused + pending_steer, then dismiss via steer route
+    const cp3 = await tools.get('agy_wave_checkpoint').execute(
+      { run_id: planOut.run_id, wave: 3, ai_review: true, trigger: 'repeated_errors', error_context: 'Qwen HTTP 500 x2' },
+      { agent },
+    );
+    assert.equal(cp3.phase, 'checkpoint_paused');
+    assert.equal(cp3.pending_steer?.verdict, 'HALT');
+
+    const dismissRes = await routes.get(STEER_PATH).fetch(
+      new Request('http://localhost/api/agy-pilot/steer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: 'sess-cp-1', runId: planOut.run_id, steerId: cp3.pending_steer.id, action: 'dismiss' }),
+      }),
+    );
+    assert.equal(dismissRes.status, 200);
+    const dismissJson = await dismissRes.json();
+    assert.equal(dismissJson.ok, true);
+    assert.equal(dismissJson.phase, 'executing');
+    assert.equal(dismissJson.overview.run.pendingSteer.status, 'dismissed');
+
+    // 6. 4th ai_review exceeds maxCheckpointReviews=3 -> CHECKPOINT_REVIEW_CAP_REACHED (and saves local wave 4 checkpoint first)
+    await assert.rejects(
+      () => tools.get('agy_wave_checkpoint').execute({ run_id: planOut.run_id, wave: 4, ai_review: true }, { agent }),
+      (err) => err.code === 'CHECKPOINT_REVIEW_CAP_REACHED',
+    );
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+});
+
+test('v0.9.2 D0 lead write hard-guard (ctx.tools.guard) & zero-overhead post-execute read-streak brake', async () => {
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v092-lead-test-'));
+  try {
+    const workDir = path.join(tmpBase, 'repo');
+    fs.mkdirSync(workDir, { recursive: true });
+    const mockRunner = {
+      async checkAgyHealth() { return { ok: true, agyBin: '/fake/agy', statusText: 'ok' }; },
+      async fetchAgyUsage() { return { ok: true, fetchedAt: new Date().toISOString(), groups: [], description: '', error: null }; },
+      async fetchAgyModels() { return { ok: true, fetchedAt: new Date().toISOString(), families: [], flatModels: [], error: null }; },
+      async runAgyPlan() {
+        return {
+          conversationId: 'conv-plan-v092',
+          wallDurationSeconds: 1,
+          agyCumulativeDurationSeconds: 1,
+          durationSource: 'wall',
+          structuredOutput: {
+            summary: 'Swarm build',
+            execution_mode: 'swarm_parallel',
+            risk_level: 'medium',
+            needs_worktree: false,
+            interface_contracts: ['IC'],
+            tasks: [
+              { id: 'T1', title: 'core', wave: 1, depends_on: [], role: 'dev', owned_files: ['src/core.ts'], read_only_files: [], instructions: 'a', verify_cmd: '' },
+            ],
+            global_verify_cmds: ['echo ok'],
+            acceptance_criteria: ['ok'],
+            risks: [],
+          },
+        };
+      },
+    };
+
+    const { ctx, tools, routes, guards, listeners } = createMockCordisCtx();
+    applyAgyPilot(
+      ctx,
+      { stateDir: path.join(tmpBase, 'state'), enableRepoMap: false },
+      { runner: mockRunner },
+    );
+    assert.equal(guards.length, 1);
+    const postHook = (listeners.get('tools/post-execute') || [])[0];
+    assert.equal(typeof postHook, 'function');
+
+    const leadAgent = { session: { id: 'sess-lead-v092', cwd: workDir, header: { id: 'sess-lead-v092', origin: 'user', delegationDepth: 0 } }, options: {} };
+    const subAgent = { session: { id: 'sess-sub-v092', cwd: workDir, header: { id: 'sess-sub-v092', parentSession: 'sess-lead-v092', origin: 'subagent', delegationDepth: 1 } }, options: { subagentDepth: 1 } };
+    const planOut = await tools.get('agy_plan').execute({ task: 'build swarm app', auto_confirm: true }, { agent: leadAgent });
+    assert.equal(planOut.phase, 'executing');
+
+    // 1. D0 lead write to worker-owned source -> hard denied by ctx.tools.guard
+    const denyWrite = guards[0]({
+      name: 'write',
+      arguments: { file_path: path.join(workDir, 'src/core.ts'), content: 'direct edit' },
+      agent: leadAgent,
+    });
+    assert.ok(denyWrite && typeof denyWrite === 'object');
+    assert.equal(denyWrite.info.code, 'LEAD_WRITE_BLOCKED');
+    assert.match(denyWrite.reason, /D0 主控禁写源码/);
+
+    // 2. Nested PTC sub-call (parent token present) still hits the same guard -> denied
+    const denyPtc = guards[0]({
+      name: 'apply_patch',
+      arguments: { input: '*** Begin Patch\n*** Update File: src/core.ts\n@@\n-a\n+b\n*** End Patch' },
+      agent: leadAgent,
+      parent: { token: Symbol('outer') },
+    });
+    assert.ok(denyPtc && denyPtc.info.code === 'LEAD_WRITE_BLOCKED');
+
+    // 3. D1 subagent write -> allowed (undefined)
+    assert.equal(
+      guards[0]({ name: 'write', arguments: { file_path: 'src/core.ts', content: 'worker edit' }, agent: subAgent }),
+      undefined,
+    );
+
+    // 4. D0 allowed docs write -> allowed (undefined)
+    assert.equal(
+      guards[0]({ name: 'write', arguments: { file_path: 'docs/BRIEF.md', content: 'notes' }, agent: leadAgent }),
+      undefined,
+    );
+
+    // 5. Healthy post-execute turns inject 0 additionalContexts
+    for (let i = 0; i < 2; i++) {
+      const d = await postHook(
+        { name: 'read', arguments: { file_path: 'src/core.ts' }, agent: leadAgent },
+        { isError: false, content: [] },
+        async () => ({ kind: 'accept' }),
+      );
+      assert.equal(d.kind, 'accept');
+      assert.equal(d.additionalContexts, undefined);
+    }
+    // 3rd consecutive D0 source read -> injects early-brake message
+    const d3 = await postHook(
+      { name: 'read', arguments: { file_path: 'src/core.ts' }, agent: leadAgent },
+      { isError: false, content: [] },
+      async () => ({ kind: 'accept' }),
+    );
+    assert.equal(d3.kind, 'accept');
+    assert.equal(d3.additionalContexts?.length, 1);
+    assert.match(d3.additionalContexts[0].content[0].text, /连续直读 3 份业务源码/);
+    // D1 subagent reads never inject
+    const dSub = await postHook(
+      { name: 'read', arguments: { file_path: 'src/core.ts' }, agent: subAgent },
+      { isError: false, content: [] },
+      async () => ({ kind: 'accept' }),
+    );
+    assert.equal(dSub.additionalContexts, undefined);
+
+    // 6. STATE_PATH exposes leadWriteGuard & leadReadStreakThreshold
+    const st = await (await routes.get(STATE_PATH).fetch(new Request('http://localhost/api/agy-pilot/state?sessionId=sess-lead-v092'))).json();
+    assert.equal(st.config.leadWriteGuard, 'block');
+    assert.equal(st.config.leadReadStreakThreshold, 3);
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+});
+
+test('v0.9.2 AGY icon uses official Antigravity logo across icon.svg and client.js UI', () => {
+  const iconPath = new URL('../icon.svg', import.meta.url);
+  const iconBuf = fs.readFileSync(iconPath);
+  assert.ok(iconBuf.length > 0 && iconBuf.length < 256 * 1024, `icon.svg size out of bounds: ${iconBuf.length}`);
+  const iconText = iconBuf.toString('utf8');
+  assert.ok(iconText.startsWith('<svg'), 'icon.svg must start with <svg');
+  assert.match(iconText, /viewBox="0 0 96 96"/);
+  assert.match(iconText, /M85\.973 89\.344/);
+  assert.equal(iconText.includes('<polygon'), false, 'old compass polygon should be removed');
+
+  const clientText = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8');
+  assert.match(clientText, /function AgyLogoIcon\(/);
+  assert.match(clientText, /AGY_ARCH_PATH/);
+  assert.match(clientText, /\x27aria-hidden\x27: \x27true\x27/);
+  assert.equal(clientText.includes('🧭 AGY 领航全景'), false, 'compass emoji in AGY titles should be replaced by AgyLogoIcon');
+  assert.match(clientText, /🧭 建议纠偏 STEER/);
 });

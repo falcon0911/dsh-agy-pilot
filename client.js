@@ -1,5 +1,5 @@
 /**
- * dsh-agy-pilot — Browser half v0.5.0.
+ * dsh-agy-pilot — Browser half v0.9.2.
  *
  * - Compact self-explanatory rounded-rectangle button in `conversation.input.right`:
  *   `AGY 领航 · 关` / `AGY 领航 · 确认` / `AGY 领航 · 全自动⚡` (and live elapsed
@@ -39,6 +39,9 @@ window.__ModuleLoader__.load({
 		const MODELS_PATH = '/api/agy-pilot/models';
 		const OVERVIEW_PATH = '/api/agy-pilot/overview';
 		const SYNC_FLEET_PATH = '/api/agy-pilot/sync-fleet';
+		const STEER_PATH = '/api/agy-pilot/steer';
+		let agyLogoSeq = 0;
+		const AGY_ARCH_PATH = 'M85.973 89.344c5.25 3.937 13.125 1.312 5.907-5.906-21.657-21-17.063-78.75-43.97-78.75-26.905 0-22.312 57.75-43.968 78.75-7.875 7.874.656 9.843 5.906 5.906C30.192 75.563 28.88 51.28 47.911 51.28c19.031 0 17.719 24.282 38.062 38.063Z';
 
 		const CSS = [
 			/* Button in conversation.input.right */
@@ -59,6 +62,9 @@ window.__ModuleLoader__.load({
 			'.dsh-ap_dot{width:6px;height:6px;border-radius:999px;flex:0 0 auto;background:currentColor;opacity:.45}',
 			'.dsh-ap_btn[data-mode="confirm"] .dsh-ap_dot,.dsh-ap_btn[data-mode="auto"] .dsh-ap_dot,.dsh-ap_btn[data-busy="true"] .dsh-ap_dot{opacity:1}',
 			'.dsh-ap_btn[data-busy="true"] .dsh-ap_dot{animation:dsh-ap-pulse 1.1s ease-in-out infinite}',
+			'.dsh-ap_agyIcon{display:inline-block;flex:none;vertical-align:middle;transition:opacity 140ms ease}',
+			'.dsh-ap_btn[data-mode="off"][data-busy="false"] .dsh-ap_agyIcon{opacity:.82}',
+			'.dsh-ap_btn:hover .dsh-ap_agyIcon,.dsh-ap_btn[data-mode="confirm"] .dsh-ap_agyIcon,.dsh-ap_btn[data-mode="auto"] .dsh-ap_agyIcon,.dsh-ap_btn[data-busy="true"] .dsh-ap_agyIcon{opacity:1}',
 			'@keyframes dsh-ap-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.25;transform:scale(.72)}}',
 			'@media (prefers-reduced-motion:reduce){.dsh-ap_btn[data-busy="true"] .dsh-ap_dot,.dsh-ap_dockDot{animation:none}}',
 
@@ -261,8 +267,9 @@ window.__ModuleLoader__.load({
 			'.dsh-ap_apexRow1{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}',
 			'.dsh-ap_apexLeft{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto}',
 			'.dsh-ap_apexAvatar{width:24px;height:24px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;',
-			'background:linear-gradient(135deg,#2563eb,#7c3aed);color:#fff;font-weight:800;font-size:10px;flex:0 0 auto}',
+			'background:var(--dsw-alias-bg-layer-2,rgba(255,255,255,.92));border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.24));flex:0 0 auto}',
 			'.dsh-ap_apexTitle{font-size:12px;font-weight:700;white-space:nowrap}',
+			'.dsh-ap_titleInline{display:inline-flex;align-items:center;justify-content:center;gap:6px}',
 			'.dsh-ap_apexOneLine{font-size:11px;color:var(--dsw-alias-label-secondary,#64748b);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1 1 auto;min-width:0}',
 			'.dsh-ap_pipeRow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}',
 			'.dsh-ap_pipePill{box-sizing:border-box;padding:4px 7px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.22));',
@@ -304,6 +311,7 @@ window.__ModuleLoader__.load({
 			'.dsh-ap_dagNode[data-dim="true"]{opacity:.38}',
 			'.dsh-ap_dagNode[data-lit="true"]{box-shadow:0 0 0 2px rgba(59,130,246,.32),0 6px 16px rgba(37,99,235,.14)}',
 			'.dsh-ap_dagNode[data-status="running"]{box-shadow:0 0 0 2px rgba(59,130,246,.35)}',
+			'.dsh-ap_dagNode[data-status="skipped"]{opacity:.48;border-style:dashed;filter:grayscale(.6)}',
 			'.dsh-ap_dagHead{display:flex;align-items:center;justify-content:space-between;gap:5px;min-width:0}',
 			'.dsh-ap_dagHeadRight{display:flex;align-items:center;gap:4px;flex:0 0 auto}',
 			'.dsh-ap_dagIdWrap{display:flex;align-items:center;gap:5px;min-width:0}',
@@ -350,6 +358,28 @@ window.__ModuleLoader__.load({
 			'.dsh-ap_toast{padding:7px 12px;border-radius:8px;font-size:11px;font-weight:500;',
 			'border:1px solid rgba(16,185,129,.4);background:rgba(16,185,129,.1);color:#059669}',
 			'.dsh-ap_toast[data-err="true"]{border-color:rgba(239,68,68,.45);background:rgba(239,68,68,.1);color:#dc2626}',
+			'.dsh-ap_alertBanner{padding:7px 12px;border-radius:8px;font-size:11px;line-height:1.45;',
+			'border:1px solid rgba(245,158,11,.45);background:rgba(245,158,11,.09);color:var(--dsw-alias-label-primary,inherit);',
+			'display:flex;flex-direction:column;gap:3px}',
+			'.dsh-ap_alertBanner[data-high="true"]{border-color:rgba(239,68,68,.48);background:rgba(239,68,68,.09)}',
+			'.dsh-ap_intentBtn[data-active="true"][data-profile="local_abundant"]{border-color:#06b6d4;background:rgba(6,182,212,.18);color:#06b6d4}',
+			'.dsh-ap_steerCard{padding:12px 14px;border-radius:12px;border:1.5px solid rgba(245,158,11,.55);',
+			'background:rgba(245,158,11,.09);display:flex;flex-direction:column;gap:8px}',
+			'.dsh-ap_steerCard[data-verdict="HALT"]{border-color:rgba(239,68,68,.65);background:rgba(239,68,68,.09)}',
+			'.dsh-ap_steerHead{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}',
+			'.dsh-ap_steerTitle{font-size:13px;font-weight:700;display:inline-flex;align-items:center;gap:6px}',
+			'.dsh-ap_steerDiagnosis{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-primary,inherit)}',
+			'.dsh-ap_steerFindings{margin:0;padding-left:18px;font-size:11.5px;line-height:1.45;display:flex;flex-direction:column;gap:3px}',
+			'.dsh-ap_steerTextarea{box-sizing:border-box;width:100%;min-height:110px;max-height:260px;resize:vertical;padding:8px 10px;border-radius:8px;',
+			'border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.35));background:var(--dsw-alias-bg-layer-1,rgba(255,255,255,.06));',
+			'color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:12px;line-height:1.5}',
+			'.dsh-ap_steerBar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:11px}',
+			'.dsh-ap_steerActions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}',
+			'.dsh-ap_steerBtn{display:inline-flex;align-items:center;gap:4px;padding:5px 11px;border-radius:7px;font:inherit;font-size:11.5px;font-weight:600;cursor:pointer;',
+			'border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.3));background:transparent;color:var(--dsw-alias-label-primary,inherit)}',
+			'.dsh-ap_steerBtn[data-tone="primary"]{border-color:#2563eb;background:#2563eb;color:#fff}',
+			'.dsh-ap_steerBtn[data-tone="danger"]{border-color:#dc2626;background:#dc2626;color:#fff}',
+			'.dsh-ap_steerBtn:disabled{opacity:.55;cursor:wait}',
 		].join('');
 
 		function installStyles() {
@@ -447,9 +477,78 @@ window.__ModuleLoader__.load({
 			return modelId;
 		}
 
+		function AgyLogoIcon({ size = 14, className }) {
+			const [uid] = useState(() => `dsh-ap-agy-${++agyLogoSeq}`);
+			const cls = className ? `dsh-ap_agyIcon ${className}` : 'dsh-ap_agyIcon';
+			return h(
+				'svg',
+				{
+					xmlns: 'http://www.w3.org/2000/svg',
+					viewBox: '0 0 96 96',
+					width: size,
+					height: size,
+					fill: 'none',
+					'aria-hidden': 'true',
+					focusable: 'false',
+					className: cls,
+				},
+				h(
+					'defs',
+					null,
+					h('clipPath', { id: `${uid}-c` }, h('path', { d: AGY_ARCH_PATH })),
+					h(
+						'linearGradient',
+						{ id: `${uid}-b`, x1: '8', y1: '90', x2: '88', y2: '12', gradientUnits: 'userSpaceOnUse' },
+						h('stop', { offset: '0%', stopColor: '#00B95C' }),
+						h('stop', { offset: '35%', stopColor: '#FBBC04' }),
+						h('stop', { offset: '68%', stopColor: '#FC413D' }),
+						h('stop', { offset: '100%', stopColor: '#3186FF' }),
+					),
+					h(
+						'radialGradient',
+						{ id: `${uid}-g`, cx: '12', cy: '76', r: '34', gradientUnits: 'userSpaceOnUse' },
+						h('stop', { offset: '0%', stopColor: '#00B95C', stopOpacity: '1' }),
+						h('stop', { offset: '62%', stopColor: '#00B95C', stopOpacity: '0.55' }),
+						h('stop', { offset: '100%', stopColor: '#00B95C', stopOpacity: '0' }),
+					),
+					h(
+						'radialGradient',
+						{ id: `${uid}-y`, cx: '30', cy: '24', r: '32', gradientUnits: 'userSpaceOnUse' },
+						h('stop', { offset: '0%', stopColor: '#FFE432', stopOpacity: '1' }),
+						h('stop', { offset: '62%', stopColor: '#FBBC04', stopOpacity: '0.55' }),
+						h('stop', { offset: '100%', stopColor: '#FBBC04', stopOpacity: '0' }),
+					),
+					h(
+						'radialGradient',
+						{ id: `${uid}-r`, cx: '68', cy: '18', r: '36', gradientUnits: 'userSpaceOnUse' },
+						h('stop', { offset: '0%', stopColor: '#FC413D', stopOpacity: '1' }),
+						h('stop', { offset: '62%', stopColor: '#FC413D', stopOpacity: '0.55' }),
+						h('stop', { offset: '100%', stopColor: '#FC413D', stopOpacity: '0' }),
+					),
+					h(
+						'radialGradient',
+						{ id: `${uid}-u`, cx: '76', cy: '78', r: '42', gradientUnits: 'userSpaceOnUse' },
+						h('stop', { offset: '0%', stopColor: '#3186FF', stopOpacity: '1' }),
+						h('stop', { offset: '62%', stopColor: '#3186FF', stopOpacity: '0.58' }),
+						h('stop', { offset: '100%', stopColor: '#3186FF', stopOpacity: '0' }),
+					),
+				),
+				h('path', { d: AGY_ARCH_PATH, fill: `url(#${uid}-b)` }),
+				h(
+					'g',
+					{ clipPath: `url(#${uid}-c)` },
+					h('circle', { cx: '12', cy: '76', r: '34', fill: `url(#${uid}-g)` }),
+					h('circle', { cx: '30', cy: '24', r: '32', fill: `url(#${uid}-y)` }),
+					h('circle', { cx: '68', cy: '18', r: '36', fill: `url(#${uid}-r)` }),
+					h('circle', { cx: '76', cy: '78', r: '42', fill: `url(#${uid}-u)` }),
+				),
+			);
+		}
+
 		function stageTitle(kind) {
 			if (kind === 'grilling') return 'AGY 拷问中';
 			if (kind === 'auditing') return 'AGY 终审中';
+			if (kind === 'checkpoint_review') return 'AGY 中段体检中';
 			return 'AGY 规划中';
 		}
 
@@ -609,6 +708,7 @@ window.__ModuleLoader__.load({
 				h(
 					'div',
 					{ className: 'dsh-ap_dockTop' },
+					h(AgyLogoIcon, { size: 14 }),
 					h('span', { className: 'dsh-ap_dockDot', 'aria-hidden': 'true' }),
 					h('span', { className: 'dsh-ap_dockStage' }, stageTitle(live.kind)),
 					h('span', { className: 'dsh-ap_dockTimer' }, elapsed),
@@ -657,6 +757,7 @@ window.__ModuleLoader__.load({
 				syncModels,
 				intentMode,
 				grillEngine,
+				computeProfile,
 				savingModel,
 				onSelectMode,
 				onSelectModel,
@@ -762,7 +863,7 @@ window.__ModuleLoader__.load({
 				h(
 					'div',
 					{ className: 'dsh-ap_popHead' },
-					h('div', { className: 'dsh-ap_popTitle' }, h('span', null, 'AGY 领航')),
+					h('div', { className: 'dsh-ap_popTitle' }, h(AgyLogoIcon, { size: 15 }), h('span', null, 'AGY 领航')),
 					h(
 						'div',
 						{ className: 'dsh-ap_modeSeg', role: 'group', 'aria-label': '领航模式' },
@@ -973,6 +1074,36 @@ window.__ModuleLoader__.load({
 								),
 							),
 						),
+					h(
+						'div',
+						{ className: 'dsh-ap_engineRow' },
+						h('span', { className: 'dsh-ap_effortLabel' }, '算力档位'),
+						h(
+							'div',
+							{ className: 'dsh-ap_effortPills', role: 'group', 'aria-label': '算力档位' },
+							[
+								{ id: 'balanced', label: '均衡 Balanced' },
+								{ id: 'local_abundant', label: '本地充沛 Local+' },
+							].map((cp) =>
+								h(
+									'button',
+									{
+										key: cp.id,
+										type: 'button',
+										className: 'dsh-ap_intentBtn',
+										'data-profile': cp.id,
+										'data-active': (computeProfile || 'balanced') === cp.id ? 'true' : 'false',
+										onClick: (e) => {
+											e.preventDefault();
+											e.stopPropagation();
+											onSelectModel({ computeProfile: cp.id });
+										},
+									},
+									cp.label,
+								),
+							),
+						),
+					),
 				),
 
 				// 3. Quota section
@@ -1032,7 +1163,7 @@ window.__ModuleLoader__.load({
 					h(
 						'span',
 						null,
-						`${intentMode === 'grill' ? `拷问(${grillEngine === 'dsh' ? 'DSH' : 'AGY'})` : intentMode === 'boost' ? '深思' : '直出'} · ` +
+						`${intentMode === 'grill' ? `拷问(${grillEngine === 'dsh' ? 'DSH' : 'AGY'})` : intentMode === 'boost' ? '深思' : '直出'} · ${(computeProfile || 'balanced') === 'local_abundant' ? 'Local+' : 'Balanced'} · ` +
 							(planModel === auditModel
 								? shortModelLabel(families, planModel)
 								: `规:${shortModelLabel(families, planModel)} / 审:${shortModelLabel(families, auditModel)}`),
@@ -1066,6 +1197,7 @@ window.__ModuleLoader__.load({
 			const [syncModels, setSyncModels] = useState(true);
 			const [intentMode, setIntentMode] = useState('grill');
 			const [grillEngine, setGrillEngine] = useState('agy');
+			const [computeProfile, setComputeProfile] = useState('balanced');
 			const [savingModel, setSavingModel] = useState(false);
 
 			const mountedRef = useRef(true);
@@ -1097,6 +1229,7 @@ window.__ModuleLoader__.load({
 				if (typeof snap.config?.syncModels === 'boolean') setSyncModels(snap.config.syncModels);
 				if (snap.config?.intentMode) setIntentMode(snap.config.intentMode);
 				if (snap.config?.grillEngine) setGrillEngine(snap.config.grillEngine);
+				if (snap.config?.computeProfile) setComputeProfile(snap.config.computeProfile);
 			}, [snap.config]);
 
 			useEffect(() => {
@@ -1145,6 +1278,7 @@ window.__ModuleLoader__.load({
 					if (typeof data.syncModels === 'boolean') setSyncModels(data.syncModels);
 					if (data.intentMode) setIntentMode(data.intentMode);
 					if (data.grillEngine) setGrillEngine(data.grillEngine);
+					if (data.computeProfile) setComputeProfile(data.computeProfile);
 				} catch {
 					// Keep previous cached models
 				} finally {
@@ -1197,11 +1331,13 @@ window.__ModuleLoader__.load({
 				const prevSync = syncModels;
 				const prevIntent = intentMode;
 				const prevEngine = grillEngine;
+				const prevProfile = computeProfile;
 				if (patch.planModel) setPlanModel(patch.planModel);
 				if (patch.auditModel) setAuditModel(patch.auditModel);
 				if (typeof patch.syncModels === 'boolean') setSyncModels(patch.syncModels);
 				if (patch.intentMode) setIntentMode(patch.intentMode);
 				if (patch.grillEngine) setGrillEngine(patch.grillEngine);
+				if (patch.computeProfile) setComputeProfile(patch.computeProfile);
 				try {
 					const res = await fetch(MODELS_PATH, {
 						method: 'POST',
@@ -1216,6 +1352,7 @@ window.__ModuleLoader__.load({
 							setSyncModels(prevSync);
 							setIntentMode(prevIntent);
 							setGrillEngine(prevEngine);
+							setComputeProfile(prevProfile);
 						}
 						return;
 					}
@@ -1226,6 +1363,7 @@ window.__ModuleLoader__.load({
 						if (typeof data.syncModels === 'boolean') setSyncModels(data.syncModels);
 						if (data.intentMode) setIntentMode(data.intentMode);
 						if (data.grillEngine) setGrillEngine(data.grillEngine);
+						if (data.computeProfile) setComputeProfile(data.computeProfile);
 					}
 				} catch {
 					if (mountedRef.current) {
@@ -1234,11 +1372,12 @@ window.__ModuleLoader__.load({
 						setSyncModels(prevSync);
 						setIntentMode(prevIntent);
 						setGrillEngine(prevEngine);
+						setComputeProfile(prevProfile);
 					}
 				} finally {
 					if (mountedRef.current) setSavingModel(false);
 				}
-			}, [savingModel, planModel, auditModel, syncModels, intentMode, grillEngine]);
+			}, [savingModel, planModel, auditModel, syncModels, intentMode, grillEngine, computeProfile]);
 
 			const onPrimaryClick = useCallback((event) => {
 				event.preventDefault();
@@ -1314,7 +1453,8 @@ window.__ModuleLoader__.load({
 						onClick: onPrimaryClick,
 						onContextMenu,
 					},
-					h('span', { className: 'dsh-ap_dot', 'aria-hidden': 'true' }),
+					h(AgyLogoIcon, { size: 14 }),
+					busy && h('span', { className: 'dsh-ap_dot', 'aria-hidden': 'true' }),
 					h('span', null, btnLabel),
 				),
 				hoverOpen &&
@@ -1332,6 +1472,7 @@ window.__ModuleLoader__.load({
 						syncModels,
 						intentMode,
 						grillEngine,
+						computeProfile,
 						savingModel,
 						onSelectMode: updateMode,
 						onSelectModel: updateModels,
@@ -1365,17 +1506,129 @@ window.__ModuleLoader__.load({
 			if (liveKind === 'auditing' || phase === 'auditing') return { label: 'AGY 终审中', tone: 'purple' };
 			if (phase === 'awaiting_confirmation') return { label: '等待确认', tone: 'amber' };
 			if (phase === 'executing') return { label: '蜂群执行中', tone: 'blue' };
+			if (phase === 'checkpoint_paused') return { label: '停靠待验 ⏸', tone: 'amber' };
 			if (phase === 'passed') return { label: '终审通过 ✓', tone: 'green' };
 			if (phase === 'needs_fix') return { label: '需定向返工', tone: 'amber' };
 			if (phase === 'escalated') return { label: '达上限交人工', tone: 'red' };
 			if (phase === 'failed') return { label: '规划失败', tone: 'red' };
 			if (phase === 'cancelled') return { label: '已取消', tone: 'muted' };
+			if (phase === 'superseded') return { label: '已替代', tone: 'muted' };
 			return { label: '待命', tone: 'muted' };
 		}
 
 		function extractTaskTag(text) {
 			const m = String(text || '').match(/(?:^|[\s\-_/[(])t(\d+)(?:[\s\-_:\])]|$)/i);
 			return m ? `T${m[1]}` : null;
+		}
+
+		function normSlug(text) {
+			return String(text || '').toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]/g, '');
+		}
+
+		function tokenizeForMatch(text) {
+			const raw = String(text || '').toLowerCase();
+			const parts = raw.split(/[^a-z0-9\u4e00-\u9fa5]+/).filter((t) => t.length >= 2);
+			return new Set(parts.filter((t) => !['src', 'lib', 'app', 'ts', 'tsx', 'js', 'mjs', 'json', 'md', 'test', 'spec', 'index', 'worker', 'task', 'sub'].includes(t)));
+		}
+
+		/**
+		 * 3-pass deterministic worker -> planned task matcher:
+		 * 1) Explicit `T<n>` tag in name/label/title;
+		 * 2) Exact normalized slug match between worker short name and task role (only when unique among remaining unmatched tasks);
+		 * 3) Token-overlap scoring against role + title + owned_files basenames (strictly unique top score >= 2).
+		 */
+		function matchWorkersToPlannedTasks(tasks, dshWorkers, catalogNameById, catalogLabelById) {
+			const safeTasks = Array.isArray(tasks) ? tasks : [];
+			const safeWorkers = Array.isArray(dshWorkers) ? dshWorkers : [];
+			const plannedTaskIds = new Set(safeTasks.map((t) => String(t.id || '').toUpperCase()).filter(Boolean));
+			const workerByTag = new Map();
+			const workerTagById = new Map();
+			const remainingWorkers = [];
+
+			// Pass 1: exact T<n> tag
+			for (const w of safeWorkers) {
+				const catName = catalogNameById.get(w.id) || '';
+				const catLabel = catalogLabelById.get(w.id) || '';
+				const subLabel = w.projectionValues?.subagent?.label || w.projections?.subagent?.label || '';
+				const tag =
+					extractTaskTag(catName) ||
+					extractTaskTag(catLabel) ||
+					extractTaskTag(subLabel) ||
+					extractTaskTag(w.title) ||
+					extractTaskTag(w.displayTitle);
+				if (tag) workerTagById.set(w.id, tag);
+				if (tag && plannedTaskIds.has(tag) && !workerByTag.has(tag)) {
+					workerByTag.set(tag, w);
+				} else {
+					remainingWorkers.push(w);
+				}
+			}
+
+			// Pass 2: unique normalized slug match on worker short name vs task.role
+			const remainingPass3 = [];
+			for (const w of remainingWorkers) {
+				const shortName = catalogNameById.get(w.id) || w.projectionValues?.subagent?.name || w.projections?.subagent?.name || '';
+				const wSlug = normSlug(shortName);
+				if (!wSlug || wSlug.length < 3) {
+					remainingPass3.push(w);
+					continue;
+				}
+				const candidates = safeTasks.filter((t) => {
+					const tid = String(t.id || '').toUpperCase();
+					if (!tid || workerByTag.has(tid)) return false;
+					return normSlug(t.role) === wSlug;
+				});
+				if (candidates.length === 1) {
+					const tid = String(candidates[0].id || '').toUpperCase();
+					workerByTag.set(tid, w);
+					workerTagById.set(w.id, tid);
+				} else {
+					remainingPass3.push(w);
+				}
+			}
+
+			// Pass 3: unique token-overlap score >= 2
+			const unmatchedWorkers = [];
+			for (const w of remainingPass3) {
+				const shortName = catalogNameById.get(w.id) || w.projectionValues?.subagent?.name || w.projections?.subagent?.name || '';
+				const label = catalogLabelById.get(w.id) || w.projectionValues?.subagent?.label || w.projections?.subagent?.label || w.title || w.displayTitle || '';
+				const wTokens = tokenizeForMatch(`${shortName} ${label}`);
+				if (wTokens.size === 0) {
+					unmatchedWorkers.push(w);
+					continue;
+				}
+				let bestScore = 0;
+				let bestTask = null;
+				let tie = false;
+				for (const t of safeTasks) {
+					const tid = String(t.id || '').toUpperCase();
+					if (!tid || workerByTag.has(tid)) continue;
+					const fileBases = (Array.isArray(t.owned_files) ? t.owned_files : [])
+						.map((f) => String(f || '').split('/').pop() || '')
+						.join(' ');
+					const tTokens = tokenizeForMatch(`${t.role || ''} ${t.title || ''} ${fileBases}`);
+					let score = 0;
+					for (const tok of wTokens) {
+						if (tTokens.has(tok)) score += 1;
+					}
+					if (score > bestScore) {
+						bestScore = score;
+						bestTask = t;
+						tie = false;
+					} else if (score === bestScore && score > 0) {
+						tie = true;
+					}
+				}
+				if (bestTask && bestScore >= 2 && !tie) {
+					const tid = String(bestTask.id || '').toUpperCase();
+					workerByTag.set(tid, w);
+					workerTagById.set(w.id, tid);
+				} else {
+					unmatchedWorkers.push(w);
+				}
+			}
+
+			return { workerByTag, unmatchedWorkers, workerTagById };
 		}
 
 		function isAgyShadowSession(summary, knownShadowIds) {
@@ -1977,8 +2230,13 @@ window.__ModuleLoader__.load({
 			const [syncing, setSyncing] = useState(false);
 			const [toast, setToast] = useState(null);
 			const [showSummaryBox, setShowSummaryBox] = useState(false);
+			const [showCheckpointDetails, setShowCheckpointDetails] = useState(false);
 			const [showGrillDetails, setShowGrillDetails] = useState(false);
 			const [showAuditDetails, setShowAuditDetails] = useState(false);
+			const [steerDraft, setSteerDraft] = useState({ id: '', text: '' });
+			const [steerDelivery, setSteerDelivery] = useState('queue');
+			const [steerApplyAmendment, setSteerApplyAmendment] = useState(true);
+			const [steerSubmitting, setSteerSubmitting] = useState(false);
 			const [hoveredTaskId, setHoveredTaskId] = useState(null);
 			const [hoveredSubId, setHoveredSubId] = useState(null);
 			const [expandedOverrides, setExpandedOverrides] = useState(() => ({}));
@@ -2580,25 +2838,107 @@ window.__ModuleLoader__.load({
 			}, [metricsIdsKey, metricsLiveEpoch]);
 
 			const tasks = Array.isArray(run?.plan?.tasks) ? run.plan.tasks : [];
-			const plannedTaskIds = new Set(tasks.map((t) => String(t.id || '').toUpperCase()).filter(Boolean));
-			const workerByTag = new Map();
-			const unmatchedWorkers = [];
-			const workerTagById = new Map();
-			for (const w of dshWorkers) {
-				const catName = catalogNameById.get(w.id) || '';
-				const catLabel = catalogLabelById.get(w.id) || '';
-				const subLabel = w.projectionValues?.subagent?.label || w.projections?.subagent?.label || '';
-				const tag =
-					extractTaskTag(catName) ||
-					extractTaskTag(catLabel) ||
-					extractTaskTag(subLabel) ||
-					extractTaskTag(w.title) ||
-					extractTaskTag(w.displayTitle);
-				if (tag) workerTagById.set(w.id, tag);
-				if (tag && plannedTaskIds.has(tag) && !workerByTag.has(tag)) {
-					workerByTag.set(tag, w);
-				} else {
-					unmatchedWorkers.push(w);
+			const { workerByTag, unmatchedWorkers, workerTagById } = matchWorkersToPlannedTasks(
+				tasks,
+				dshWorkers,
+				catalogNameById,
+				catalogLabelById,
+			);
+			const skippedTaskSet = new Set(Array.isArray(run?.skippedTaskIds) ? run.skippedTaskIds.map((id) => String(id).toUpperCase()) : []);
+			const waveCheckpoints = Array.isArray(run?.waveCheckpoints) ? run.waveCheckpoints : [];
+			const checkpointByWave = new Map(waveCheckpoints.map((cp) => [Number(cp.wave), cp]));
+			const checkpointDoneTaskSet = new Set();
+			for (const cp of waveCheckpoints) {
+				if (Array.isArray(cp.completedTaskIds)) {
+					for (const id of cp.completedTaskIds) checkpointDoneTaskSet.add(String(id).toUpperCase());
+				}
+			}
+			const amendments = Array.isArray(run?.amendments) ? run.amendments : [];
+			const planAlerts = Array.isArray(run?.planAlerts) ? run.planAlerts : [];
+			const checkpointReviews = Array.isArray(run?.checkpointReviews) ? run.checkpointReviews : [];
+			const pendingSteer = run?.pendingSteer && run.pendingSteer.status === 'pending' ? run.pendingSteer : null;
+			const effectiveSteerText = pendingSteer
+				? steerDraft.id === pendingSteer.id
+					? steerDraft.text
+					: pendingSteer.steerPrompt || ''
+				: '';
+			const pendingSteerAmendment = pendingSteer?.suggestedAmendment || null;
+			const hasSteerAmendmentChanges = Boolean(
+				pendingSteerAmendment &&
+					((Array.isArray(pendingSteerAmendment.drop_task_ids) && pendingSteerAmendment.drop_task_ids.length > 0) ||
+						(Array.isArray(pendingSteerAmendment.acceptance_criteria) && pendingSteerAmendment.acceptance_criteria.length > 0) ||
+						(Number(pendingSteerAmendment.milestone_stop_after_wave) > 0) ||
+						Boolean(pendingSteerAmendment.notes)),
+			);
+			const submitSteerAction = async (actionName) => {
+				if (!pendingSteer || !run?.runId || steerSubmitting) return;
+				setSteerSubmitting(true);
+				try {
+					const payload = {
+						sessionId,
+						runId: run.runId,
+						steerId: pendingSteer.id,
+						action: actionName,
+						...(actionName === 'send'
+							? {
+									message: effectiveSteerText,
+									delivery: steerDelivery,
+									applyAmendment: steerApplyAmendment && hasSteerAmendmentChanges,
+							  }
+							: {}),
+					};
+					const res = await fetch(STEER_PATH, {
+						method: 'POST',
+						credentials: 'same-origin',
+						headers: { 'Content-Type': 'application/json' },
+						body: JSON.stringify(payload),
+					});
+					const data = await res.json().catch(() => ({}));
+					if (!res.ok || data?.ok !== true) {
+						setToast({
+							err: true,
+							text: data?.code === 'AGENT_NOT_ACTIVE'
+								? `${data.error || '会话未活跃，请复制指令手工发送'}`
+								: data?.error || `操作失败 (HTTP ${res.status})`,
+						});
+						return;
+					}
+					setToast({
+						err: false,
+						text: actionName === 'dismiss'
+							? '已忽略本次体检建议，继续执行后续波次'
+							: `${steerDelivery === 'steer' ? '已立即插队注入纠偏指令' : '已排队发送纠偏指令'}${data.amendmentApplied ? '（已同步修订计划合同）' : ''}`,
+					});
+					setSteerDraft({ id: '', text: '' });
+					if (data.overview) setOverview(data.overview);
+					fetchOverview(run.runId, true);
+				} catch (err) {
+					setToast({ err: true, text: `发送纠偏失败：${err?.message || String(err)}` });
+				} finally {
+					setSteerSubmitting(false);
+				}
+			};
+			const copySteerText = async () => {
+				try {
+					if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+						await navigator.clipboard.writeText(effectiveSteerText);
+					} else if (typeof document !== 'undefined') {
+						const ta = document.createElement('textarea');
+						ta.value = effectiveSteerText;
+						document.body.appendChild(ta);
+						ta.select();
+						document.execCommand?.('copy');
+						ta.remove();
+					}
+					setToast({ err: false, text: '已复制纠偏指令到剪贴板' });
+				} catch {
+					setToast({ err: true, text: '复制失败，请手动全选文本复制' });
+				}
+			};
+			let effectiveStopWave = Number(run?.plan?.milestone_stop_after_wave) || 0;
+			for (const am of amendments) {
+				if (Number.isInteger(am?.milestone_stop_after_wave) && am.milestone_stop_after_wave >= 0) {
+					effectiveStopWave = am.milestone_stop_after_wave;
 				}
 			}
 
@@ -2778,8 +3118,9 @@ window.__ModuleLoader__.load({
 						{ className: 'dsh-ap_emptyBox' },
 						h(
 							'div',
-							{ style: { fontSize: '15px', fontWeight: 700, marginBottom: '6px' } },
-							isGrandchildView ? '🧭 当前位于二层孙智能体会话' : '🧭 当前位于子 Agent 会话',
+							{ className: 'dsh-ap_titleInline', style: { fontSize: '15px', fontWeight: 700, marginBottom: '6px' } },
+							h(AgyLogoIcon, { size: 17 }),
+							h('span', null, isGrandchildView ? '当前位于二层孙智能体会话' : '当前位于子 Agent 会话'),
 						),
 						h(
 							'div',
@@ -2828,7 +3169,12 @@ window.__ModuleLoader__.load({
 					h(
 						'div',
 						{ className: 'dsh-ap_emptyBox' },
-						h('div', { style: { fontSize: '16px', fontWeight: 700, marginBottom: '6px' } }, '🧭 AGY 领航全景 · 待命'),
+						h(
+							'div',
+							{ className: 'dsh-ap_titleInline', style: { fontSize: '16px', fontWeight: 700, marginBottom: '6px' } },
+							h(AgyLogoIcon, { size: 18 }),
+							h('span', null, 'AGY 领航全景 · 待命'),
+						),
 						h(
 							'div',
 							{ style: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary,#64748b)', marginBottom: '12px', lineHeight: 1.55 } },
@@ -2929,7 +3275,7 @@ window.__ModuleLoader__.load({
 					h(
 						'div',
 						{ className: 'dsh-ap_fsHeader' },
-						h('span', null, '🧭 AGY 领航全景'),
+						h('span', { className: 'dsh-ap_titleInline' }, h(AgyLogoIcon, { size: 15 }), h('span', null, 'AGY 领航全景')),
 						h('span', { className: 'dsh-ap_badge', 'data-tone': phaseMeta.tone }, phaseMeta.label),
 						swarmTotalParts.length > 0 && h('span', { className: 'dsh-ap_badge' }, `总计 ${swarmTotalParts.join(' · ')}`),
 					),
@@ -3247,8 +3593,8 @@ window.__ModuleLoader__.load({
 									h(
 										'div',
 										{ className: 'dsh-ap_apexLeft' },
-										h('span', { className: 'dsh-ap_apexAvatar' }, 'AGY'),
-										h('span', { className: 'dsh-ap_apexTitle' }, '顶层领航官'),
+										h('span', { className: 'dsh-ap_apexAvatar', title: 'AGY' }, h(AgyLogoIcon, { size: 16 })),
+										h('span', { className: 'dsh-ap_apexTitle' }, 'AGY 顶层领航官'),
 										h(
 											'span',
 											{ className: 'dsh-ap_badge', 'data-tone': 'purple' },
@@ -3525,13 +3871,20 @@ window.__ModuleLoader__.load({
 
 							// ── Left Wave Rail Labels (including indented depth-2 grandchild sub-rows) ──
 							layout.waveRails.map((rail) => {
+								const hasCp = !rail.isSub && checkpointByWave.has(Number(rail.waveNum));
+								const isStopWave = !rail.isSub && effectiveStopWave > 0 && Number(rail.waveNum) === effectiveStopWave;
+								const activeItems = rail.isSub
+									? []
+									: rail.items.filter((it) => it.kind === 'extra' || !skippedTaskSet.has(it.id));
 								const doneCount = rail.isSub
 									? rail.doneCount || 0
-									: rail.items.filter((it) => {
+									: activeItems.filter((it) => {
 											if (it.kind === 'extra') return !it.worker.running;
 											const w = workerByTag.get(it.id);
-											return Boolean(w && !w.running);
+											return Boolean((w && !w.running) || checkpointDoneTaskSet.has(it.id) || hasCp);
 										}).length;
+								const totalCount = rail.isSub ? rail.count : activeItems.length;
+								const railTitleSuffix = `${hasCp ? ' ✓检查点已记录' : ''}${isStopWave ? ' ⏸里程碑停靠点' : ''}`;
 								return h(
 									'div',
 									{
@@ -3539,10 +3892,10 @@ window.__ModuleLoader__.load({
 										className: 'dsh-ap_waveRail',
 										'data-sub': rail.isSub ? 'true' : 'false',
 										style: { top: `${rail.y}px`, borderLeftColor: rail.color },
-										title: `${rail.label}：${doneCount}/${rail.count} 已完成`,
+										title: `${rail.label}：${doneCount}/${totalCount} 已完成${railTitleSuffix}`,
 									},
-									h('span', { style: { color: rail.color } }, rail.label),
-									h('span', { className: 'dsh-ap_waveRailSub' }, `${doneCount}/${rail.count}`),
+									h('span', { style: { color: rail.color } }, `${rail.label}${hasCp ? '✓' : ''}${isStopWave ? '⏸' : ''}`),
+									h('span', { className: 'dsh-ap_waveRailSub' }, `${doneCount}/${totalCount}`),
 								);
 							}),
 
@@ -3550,8 +3903,16 @@ window.__ModuleLoader__.load({
 							[...layout.nodePos.values()].map((pos) => {
 								const isExtra = pos.item.kind === 'extra';
 								const task = isExtra ? null : pos.item.task;
+								const isSkipped = !isExtra && skippedTaskSet.has(pos.id);
 								const matched = isExtra ? pos.item.worker : workerByTag.get(pos.id) || null;
-								const status = matched ? (matched.running ? 'running' : 'done') : 'pending';
+								const cpDone = !isExtra && (checkpointDoneTaskSet.has(pos.id) || checkpointByWave.has(Number(pos.waveNum)));
+								const status = isSkipped
+									? 'skipped'
+									: matched
+										? (matched.running ? 'running' : 'done')
+										: cpDone
+											? 'done'
+											: 'pending';
 								const metrics = matched ? workerMetricsById.get(matched.id) || extractSessionMetrics(matched, false) : null;
 								const agentShortName = matched
 									? catalogNameById.get(matched.id) || matched.projections?.subagent?.name || (task?.role ? `${task.role}` : 'worker')
@@ -3676,13 +4037,15 @@ window.__ModuleLoader__.load({
 										h(
 											'span',
 											{ className: leftMetric.length > 0 ? 'dsh-ap_dagMetricStrong' : undefined },
-											leftMetric.length > 0
-												? leftMetric.join(' · ')
-												: status === 'done'
-													? '已完成 ↗'
-													: status === 'running'
-														? '执行中…'
-														: '待派发',
+											isSkipped
+												? '已裁撤'
+												: leftMetric.length > 0
+													? leftMetric.join(' · ')
+													: status === 'done'
+														? (matched ? '已完成 ↗' : '检查点 ✓')
+														: status === 'running'
+															? '执行中…'
+															: '待派发',
 										),
 										h(
 											'span',
@@ -3850,7 +4213,7 @@ window.__ModuleLoader__.load({
 						h(
 							'div',
 							{ className: 'dsh-ap_cmdTitleGroup' },
-							h('span', { className: 'dsh-ap_cmdTitle' }, '🧭 AGY 领航全景'),
+							h('span', { className: 'dsh-ap_cmdTitle' }, h(AgyLogoIcon, { size: 16 }), h('span', null, 'AGY 领航全景')),
 							h('span', { className: 'dsh-ap_badge', 'data-tone': phaseMeta.tone }, phaseMeta.label),
 							run?.plan?.execution_mode &&
 								h(
@@ -3858,6 +4221,12 @@ window.__ModuleLoader__.load({
 									{ className: 'dsh-ap_badge', 'data-tone': run.plan.execution_mode === 'swarm_parallel' ? 'blue' : 'amber' },
 									run.plan.execution_mode === 'swarm_parallel' ? '⚡ 蜂群并发' : '⛓️ 串行',
 								),
+							run?.computeProfile === 'local_abundant' &&
+								h('span', { className: 'dsh-ap_badge', 'data-tone': 'purple', title: '本地充沛算力规划档位' }, '本地充沛 ⚡'),
+							amendments.length > 0 &&
+								h('span', { className: 'dsh-ap_badge', 'data-tone': 'amber', title: '计划已中途修订，终审按最新合同验收' }, `修订 v${amendments.length}`),
+							run?.continuedFromRunId &&
+								h('span', { className: 'dsh-ap_badge', 'data-tone': 'blue', title: `跨会话接力自 ${run.continuedFromRunId}` }, `接力自 ${run.continuedFromRunId.split('-').pop()}`),
 							run?.plan?.risk_level &&
 								h(
 									'span',
@@ -3955,6 +4324,130 @@ window.__ModuleLoader__.load({
 
 					toast && h('div', { className: 'dsh-ap_toast', 'data-err': toast.err ? 'true' : 'false' }, toast.text),
 
+					planAlerts.length > 0 &&
+						h(
+							'div',
+							{
+								className: 'dsh-ap_alertBanner',
+								'data-high': planAlerts.some((a) => a.level === 'high') ? 'true' : 'false',
+							},
+							planAlerts.map((a, idx) =>
+								h('div', { key: `${a.code}-${idx}` }, `${a.level === 'high' ? '🔴' : '🟡'} [${a.code}] ${a.message}`),
+							),
+						),
+
+					// ── One-Click Steer / Halt Card (Event-Driven Mid-Flight Checkpoint Review) ──
+					pendingSteer &&
+						h(
+							'div',
+							{ className: 'dsh-ap_steerCard', 'data-verdict': pendingSteer.verdict || 'STEER' },
+							h(
+								'div',
+								{ className: 'dsh-ap_steerHead' },
+								h(
+									'span',
+									{ className: 'dsh-ap_steerTitle' },
+									pendingSteer.verdict === 'HALT' ? '🛑 高危停机 HALT' : '🧭 建议纠偏 STEER',
+									` · Wave ${pendingSteer.wave}`,
+								),
+								h(
+									'span',
+									{ className: 'dsh-ap_badge', 'data-tone': pendingSteer.verdict === 'HALT' ? 'red' : 'amber' },
+									`触发: ${pendingSteer.trigger || 'manual'} · 置信度 ${pendingSteer.confidence ?? '-'}%`,
+								),
+							),
+							pendingSteer.diagnosis && h('div', { className: 'dsh-ap_steerDiagnosis' }, pendingSteer.diagnosis),
+							Array.isArray(pendingSteer.findings) && pendingSteer.findings.length > 0 &&
+								h(
+									'ul',
+									{ className: 'dsh-ap_steerFindings' },
+									pendingSteer.findings.map((f, idx) =>
+										h(
+											'li',
+											{ key: `sf-${idx}` },
+											`[${String(f.severity || 'major').toUpperCase()}][${f.category || 'contract'}]${f.target ? ` ${f.target}` : ''}：${f.detail || ''}`,
+										),
+									),
+								),
+							h('textarea', {
+								className: 'dsh-ap_steerTextarea',
+								value: effectiveSteerText,
+								onChange: (e) => setSteerDraft({ id: pendingSteer.id, text: e.target.value }),
+								placeholder: '可直接编辑纠偏指令后再发送给 DSH 主控...',
+							}),
+							h(
+								'div',
+								{ className: 'dsh-ap_steerBar' },
+								h(
+									'div',
+									{ style: { display: 'inline-flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+									h(
+										'label',
+										{ style: { display: 'inline-flex', alignItems: 'center', gap: '4px', cursor: 'pointer' } },
+										h('input', {
+											type: 'radio',
+											name: `steer-delivery-${pendingSteer.id}`,
+											checked: steerDelivery === 'queue',
+											onChange: () => setSteerDelivery('queue'),
+										}),
+										'排队送达 Queue',
+									),
+									h(
+										'label',
+										{ style: { display: 'inline-flex', alignItems: 'center', gap: '4px', cursor: 'pointer' } },
+										h('input', {
+											type: 'radio',
+											name: `steer-delivery-${pendingSteer.id}`,
+											checked: steerDelivery === 'steer',
+											onChange: () => setSteerDelivery('steer'),
+										}),
+										'立即插队 Steer',
+									),
+								hasSteerAmendmentChanges &&
+									h(
+										'label',
+										{ style: { display: 'inline-flex', alignItems: 'center', gap: '4px', cursor: 'pointer' } },
+										h('input', {
+											type: 'checkbox',
+											checked: steerApplyAmendment,
+											onChange: (e) => setSteerApplyAmendment(e.target.checked),
+										}),
+										'同步修订计划合同',
+									),
+								),
+								h(
+									'div',
+									{ className: 'dsh-ap_steerActions' },
+									h(
+										'button',
+										{
+											type: 'button',
+											className: 'dsh-ap_steerBtn',
+											'data-tone': pendingSteer.verdict === 'HALT' ? 'danger' : 'primary',
+											disabled: steerSubmitting || !effectiveSteerText.trim(),
+											onClick: () => submitSteerAction('send'),
+										},
+										steerSubmitting ? '发送中...' : '✦ 一键发送纠偏给 DSH',
+									),
+									h(
+										'button',
+										{ type: 'button', className: 'dsh-ap_steerBtn', onClick: copySteerText },
+										'复制指令',
+									),
+									h(
+										'button',
+										{
+											type: 'button',
+											className: 'dsh-ap_steerBtn',
+											disabled: steerSubmitting,
+											onClick: () => submitSteerAction('dismiss'),
+										},
+										'忽略并继续',
+									),
+								),
+							),
+						),
+
 					// ── Unified Interactive War-Room SVG DAG Topology Stage (inline or fullscreen portal) ──
 					fullscreen && createPortal && typeof document !== 'undefined' && document.body
 						? [
@@ -4026,7 +4519,92 @@ window.__ModuleLoader__.load({
 								),
 						),
 
-					// ── Collapsible Drawer 2: Audit & Verification ──
+					// ── Collapsible Drawer 2: Wave Checkpoints, Mid-Flight Reviews & Amendments ──
+					(waveCheckpoints.length > 0 || checkpointReviews.length > 0 || amendments.length > 0) &&
+						h(
+							'div',
+							{ className: 'dsh-ap_details' },
+							h(
+								'button',
+								{ type: 'button', className: 'dsh-ap_detailsHead', onClick: () => setShowCheckpointDetails((v) => !v) },
+								h('span', null, `📌 波次检查点（${waveCheckpoints.length}）· 中段体检（${checkpointReviews.length}）· 修订（${amendments.length}）`),
+								h('span', null, showCheckpointDetails ? '收起 ▴' : '展开 ▾'),
+							),
+							showCheckpointDetails &&
+								h(
+									'div',
+									{ className: 'dsh-ap_detailsBody' },
+									checkpointReviews.length > 0 &&
+										h(
+											'div',
+											{ style: { marginTop: '8px' } },
+											h('strong', null, 'AGY 中段体检历史：'),
+											h(
+												'ul',
+												{ className: 'dsh-ap_list' },
+												checkpointReviews.map((cr, i) =>
+													h(
+														'li',
+														{ key: cr.id || `cr-${i}` },
+														`Wave ${cr.wave} · ${cr.verdict || 'CONTINUE'} (${cr.confidence ?? '-'}%) · ${cr.trigger || 'manual'}${cr.diagnosis ? ` — ${cr.diagnosis}` : ''}`,
+														cr.shadowSessionId
+															? h(
+																	'button',
+																	{
+																		type: 'button',
+																		className: 'dsh-ap_miniBtn',
+																		style: { marginLeft: '6px' },
+																		onClick: () => openSessionInWorkspace(hostCtx, cr.shadowSessionId),
+																	},
+																	'体检轨迹 ↗',
+																  )
+															: '',
+													),
+												),
+											),
+										),
+									waveCheckpoints.length > 0 &&
+										h(
+											'div',
+											{ style: { marginTop: '8px' } },
+											h('strong', null, '波次检查点：'),
+											h(
+												'ul',
+												{ className: 'dsh-ap_list' },
+												waveCheckpoints.map((cp, i) =>
+													h(
+														'li',
+														{ key: `cp-${cp.wave}-${i}` },
+														`Wave ${cp.wave} · ${cp.kind === 'git' ? (cp.commitSha ? `commit ${cp.commitSha.slice(0, 8)}` : `tree ${(cp.treeSha || '').slice(0, 8)}`) : `${cp.mode || 'snapshot'}/${cp.coverage || 'ok'}`} · 变更 ${(cp.changedFiles || []).length} 文件`,
+														cp.boundaryCheck?.outOfBoundsFiles?.length > 0 ? ` · ⚠️ 越界 ${cp.boundaryCheck.outOfBoundsFiles.length}` : '',
+														cp.summary ? ` — ${cp.summary}` : '',
+													),
+												),
+											),
+										),
+									amendments.length > 0 &&
+										h(
+											'div',
+											{ style: { marginTop: '8px' } },
+											h('strong', null, '计划中途修订：'),
+											h(
+												'ul',
+												{ className: 'dsh-ap_list' },
+												amendments.map((am, i) =>
+													h(
+														'li',
+														{ key: `am-${i}` },
+														`v${am.revision || i + 1}：${am.reason || ''}`,
+														Array.isArray(am.droppedTaskIds) && am.droppedTaskIds.length > 0 ? ` · 裁撤 ${am.droppedTaskIds.join(', ')}` : '',
+														am.at ? ` · ${formatCstTime(am.at, true)}` : '',
+													),
+												),
+											),
+										),
+								),
+						),
+
+					// ── Collapsible Drawer 3: Audit & Verification ──
 					(audits.length > 0 || (run?.plan?.acceptance_criteria || []).length > 0) &&
 						h(
 							'div',

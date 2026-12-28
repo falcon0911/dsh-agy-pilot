@@ -9,7 +9,13 @@
         auditModel: gemini-4-neon-xhigh
         auditSessionMode: fresh
         defaultConfirmBeforeExecute: true
+        defaultComputeProfile: balanced
+        modelConstraints: []
         maxReviewRounds: 2
+        checkpointReviewModel: ""
+        maxCheckpointReviews: 3
+        leadWriteGuard: block
+        leadReadStreakThreshold: 3
         timeoutMs: 900000
         readOnlyPolicy: inspect_plus
         allowSshInspect: false

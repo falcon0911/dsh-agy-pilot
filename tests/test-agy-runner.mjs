@@ -6,6 +6,9 @@ import path from 'node:path';
 import {
   buildAgyEnv,
   buildAgySpawnSpec,
+  buildAuditPrompt,
+  buildCheckpointReviewPrompt,
+  buildPlanPrompt,
   buildReadOnlySettings,
   captureWorkspaceWriteFingerprint,
   compareWorkspaceWriteFingerprint,
@@ -16,6 +19,7 @@ import {
   runAgyAudit,
   runAgyPlan,
   runAgyStructured,
+  sanitizeCheckpointArtifactPaths,
 } from '../lib/agy-runner.mjs';
 
 function makeFakeAgyScript(dir, scriptBody) {
@@ -483,5 +487,117 @@ test('abort error codes: CLI_STATUS TIMEOUT -> HARD_TIMEOUT, caller timeout vs u
     );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('v0.9.0 buildPlanPrompt and buildAuditPrompt include computeProfile, modelConstraints, project_init_dir, priorHandoff, and amendments', () => {
+  const planPrompt = buildPlanPrompt({
+    task: 'build math island',
+    cwd: '/tmp/non-git',
+    repoInfo: { isGit: false, track: 'non_git', branch: null },
+    computeProfile: 'local_abundant',
+    modelConstraints: [{ pattern: 'Qwen*', maxConcurrency: 1, allowGrandchildren: false, onRepeatedError: 'escalate_no_fallback', note: 'TP4' }],
+    priorHandoff: { runId: 'ap-prev', completedWaves: [1, 2], lastAuditVerdict: 'PASS' },
+  });
+  assert.match(planPrompt, /local_abundant/);
+  assert.match(planPrompt, /best_of_n/);
+  assert.match(planPrompt, /project_init_dir/);
+  assert.match(planPrompt, /pattern="Qwen\*"/);
+  assert.match(planPrompt, /Prior Milestone Handoff/);
+  assert.match(planPrompt, /ap-prev/);
+  assert.match(planPrompt, /NO UNOWNED GLUE \/ FOUNDATION GAPS/);
+
+  const auditPrompt = buildAuditPrompt({
+    run: {
+      workDir: '/tmp/wt',
+      task: 'demo',
+      plan: {
+        summary: 'orig',
+        execution_mode: 'swarm_parallel',
+        interface_contracts: [],
+        acceptance_criteria: ['orig-10-experts'],
+        global_verify_cmds: ['echo orig'],
+        tasks: [{ id: 'T1', wave: 1, owned_files: ['a.js'] }, { id: 'T2', wave: 2, owned_files: ['b.js'] }],
+      },
+      skippedTaskIds: ['T2'],
+      amendments: [{ at: '2026-12-28T12:00:00Z', reason: 'MVP stop', droppedTaskIds: ['T2'], acceptance_criteria: ['mvp-ok'], global_verify_cmds: ['echo mvp'] }],
+      waveCheckpoints: [{ wave: 1, commitSha: 'abcdef123456', changedFiles: ['a.js'], boundaryCheck: { outOfBoundsFiles: [] }, summary: 'w1 done' }],
+      auditRound: 1,
+    },
+    verificationSummary: 'echo mvp -> 0',
+    diffInfo: { status: 'ok', statusShort: 'M a.js', diffStat: '1 file', diffText: '+ok', manifest: { files: [] } },
+    isReworkRound: false,
+    boostMode: false,
+  });
+  assert.match(auditPrompt, /mvp-ok/);
+  assert.doesNotMatch(auditPrompt, /orig-10-experts/);
+  assert.match(auditPrompt, /Active Plan Amendments/);
+  assert.match(auditPrompt, /Wave Checkpoint Log/);
+  assert.match(auditPrompt, /abcdef12/);
+});
+
+test('v0.9.1 sanitizeCheckpointArtifactPaths blocks sensitive/traversal/symlink/disallowed files and builds visual comparison prompt', () => {
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-cp-sanitize-'));
+  try {
+    const workDir = path.join(tmpBase, 'work');
+    const outsideDir = path.join(tmpBase, 'outside');
+    const refDir = path.join(tmpBase, 'refs');
+    fs.mkdirSync(workDir, { recursive: true });
+    fs.mkdirSync(outsideDir, { recursive: true });
+    fs.mkdirSync(refDir, { recursive: true });
+
+    fs.writeFileSync(path.join(workDir, 'shot1.png'), 'FAKEPNG');
+    fs.writeFileSync(path.join(workDir, '.env'), 'SECRET=1\n');
+    fs.writeFileSync(path.join(workDir, 'code.js'), 'console.log(1);\n');
+    fs.writeFileSync(path.join(workDir, 'huge.png'), Buffer.alloc(64));
+    fs.writeFileSync(path.join(outsideDir, 'secret-out.png'), 'OUTSIDE');
+    fs.symlinkSync(path.join(outsideDir, 'secret-out.png'), path.join(workDir, 'escape-link.png'));
+    fs.writeFileSync(path.join(refDir, 'frame_6.png'), 'FAKEREF');
+
+    const san = sanitizeCheckpointArtifactPaths(
+      [
+        'shot1.png',
+        '.env',
+        'code.js',
+        '../outside/secret-out.png',
+        'escape-link.png',
+        'huge.png',
+        path.join(refDir, 'frame_6.png'),
+      ],
+      { workDir, maxBytes: 32 },
+    );
+    assert.ok(san.validPaths.includes(fs.realpathSync.native(path.join(workDir, 'shot1.png'))));
+    assert.ok(san.validPaths.includes(fs.realpathSync.native(path.join(refDir, 'frame_6.png'))));
+    assert.equal(san.validPaths.length, 2);
+    const reasons = Object.fromEntries(san.rejectedPaths.map((r) => [r.path, r.reason]));
+    assert.equal(reasons['.env'], 'sensitive_filename');
+    assert.equal(reasons['code.js'], 'disallowed_extension');
+    assert.equal(reasons['../outside/secret-out.png'], 'path_traversal');
+    assert.equal(reasons['escape-link.png'], 'symlink_escape');
+    assert.equal(reasons['huge.png'], 'file_too_large');
+    assert.deepEqual(san.extraReadDirs, [fs.realpathSync.native(refDir)]);
+
+    const promptVisual = buildCheckpointReviewPrompt({
+      run: { workDir, task: 'Build 3D game', plan: { summary: 's', acceptance_criteria: ['3d'] } },
+      wave: 4,
+      trigger: 'milestone_artifacts',
+      artifactPaths: san.validPaths,
+      referencePaths: [fs.realpathSync.native(path.join(refDir, 'frame_6.png'))],
+    });
+    assert.match(promptVisual, /Visual verification is REQUIRED/);
+    assert.match(promptVisual, /shot1\.png/);
+    assert.match(promptVisual, /frame_6\.png/);
+    assert.match(promptVisual, /CONTINUE/);
+
+    const promptErr = buildCheckpointReviewPrompt({
+      run: { workDir, task: 'Build 3D game', plan: { summary: 's' } },
+      wave: 2,
+      trigger: 'repeated_errors',
+      errorContext: 'Qwen HTTP 500 x2',
+    });
+    assert.match(promptErr, /Qwen HTTP 500 x2/);
+    assert.match(promptErr, /HALT/);
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
   }
 });

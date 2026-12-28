@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>Google Antigravity (<code>agy</code>) Lead Architect &amp; Auditor × DeepSeek Harness (<code>dsh</code>) Concurrent Agent Swarm</b><br />
-  <sub>Intent Interview (<code>/grill-me</code>) · Read-Only Planning · Concurrent DSH Swarm · Top-Down SVG DAG Command Tab · Native Fleet Projection · Independent Audit Loop</sub>
+  <sub>Intent Interview (<code>/grill-me</code>) · Read-Only Planning · Concurrent DSH Swarm · Independent Audit &amp; Rework Loop · Shadow Fleet Projection &amp; Top-Down Pilot Command View</sub>
 </p>
 
 <p align="center">
@@ -72,37 +72,21 @@ Mounted in DSH Web's `conversation.input.right` and `conversation.composer.dock`
   - **Intent Preprocessing Selector**: switch between **`Grill`** (default), **`Boost`**, and **`Direct`**, plus toggle the grill engine between **`AGY`** (best quality, seamless `--resume`) and **`DSH`** (saves AGY quota);
   - **Live 5-Hour & Weekly Quota Bars**: backed by `agy usage --json` (60s TTL cache + background warm-up + in-flight deduplication), displaying color-coded remaining percentages, countdowns, reset timestamps, and automatic highlighting of the active model's quota group.
 
-### 2. Top-Down War-Room SVG DAG Command Tab & Native Fleet Projection (New in v0.6.x)
-Full top-down visibility across AGY and your DSH agent swarm with zero patches to DSH core or `@local/dsh-context`:
-- **Dedicated `Pilot Command` (`领航全景`) Tab (`conversation.view`)**: renders a compact single-screen 3-tier War-Room topology:
-  - **Tier 0 AGY Apex Commander (`98px`)**: displays active model/effort, collapsible one-line summary, and a 4-stage horizontal pipeline (`① Grill` / `② Plan` / `③ Gate` / `④ Audit`) with direct trajectory jump buttons;
-  - **Tier 1 DSH Lead Coordinator**: shows real tokens, cost, duration, step count, context pressure bar, and live swarm count;
-  - **Tier 2 Centered Wave 1..N Dependency DAG**: applies transitive edge reduction to `depends_on` and renders color-coded cubic Bezier curves; **hovering any task card highlights its full upstream/downstream causal chain** while dimming unrelated nodes; every card surfaces real tokens, cost, duration, steps, context fill bar, and owned files, and clicks straight into the child session;
-  - **Interactive Zoom/Pan Canvas & Fullscreen War-Room (v0.6.2)**: smart **Auto Fit-to-View** on first open (small graphs stay crisp `100%`; large multi-wave DAGs auto-fit cleanly above the floating composer), cursor-anchored **trackpad pinch / `⌘` (`Ctrl`) + wheel zoom** (`30%–180%`, never hijacking normal page scrolling), **drag-to-pan** (with `>4px` click threshold), double-click fit/`100%` toggle, floating top-right HUD (`− / 100% / + / Fit / Fullscreen`, `Esc` exits), and up to 6 concurrent columns per wave;
-  - **Closed-Loop Audit Feedback Arc**: sweeps up the right margin from the final wave straight back into Tier 0 `④ Audit`, while the top bar aggregates total swarm tokens, cost, steps, and live 5h/weekly AGY quotas.
-- **Native Fleet Shadow Subagent Projection (Zero Extra DeepSeek Billing)**: `agy_grill`, `agy_plan`, and `agy_audit` automatically persist durable DSH shadow subagent sessions (`origin: "subagent"`, `provider: "antigravity"`), so AGY appears natively in DSH's Fleet / Agent Network with live running pulse, authentic durations, full read-only tool transcripts, and one-click idempotent historical backfill (`POST /api/agy-pilot/sync-fleet`).
+### 2. Native Fleet Shadow Projection & Top-Down "Pilot Command" Tab (v0.6.0)
+- **Shadow Subagent Sessions in Native Fleet (Zero Extra DeepSeek Cost)**: Every `agy_grill`, `agy_plan`, and `agy_audit` call mirrors its live prompt, read-only tool steps, real token usage, and final structured output into a durable DSH child session (`origin: "subagent"`, `provider: "antigravity"`):
+  - Works out of the box with `dsh-context` (zero forks/patches): **`agy-grill` / `agy-architect` / `agy-auditor-r1` appear directly inside the native Fleet Agent Network** with live running pulses and click-to-inspect transcripts;
+  - Already-completed sessions can be backfilled idempotently with one click from the Pilot Command view, and non-DeepSeek `provider: "antigravity"` prevents misbilling DeepSeek cost estimates.
+- **Dedicated Top-Down "Pilot Command" (`领航全景`) Tab** (mounted in `conversation.view`):
+  - Renders a true 3-tier command pyramid: **👑 AGY Pilot (Apex) → 🎯 DSH Lead Coordinator → 🐝 Wave-Grouped Swarm Matrix**;
+  - Subscribes live to DSH's `sessions.list`, matching planned `T1..TN` tasks to running/completed subagents with file-ownership chips and one-click jump into any worker or AGY shadow session.
 
 ### 3. Security & Reliability by Design
 - **Strict Shared-Channel Authentication**: all HTTP endpoints (`/api/agy-pilot/state`, `/mode`, `/usage`, `/models`, `/overview`, `/sync-fleet`) register exclusively through DSH's `ctx.connection.fetch` — inheriting Harness authentication and Host/Origin checks with **zero loopback auth bypass** (unauthenticated calls return `HTTP 401`).
 - **Hard Read-Only Sandboxing for AGY**: every `agy -p` call passes a temporary `--settings` permission policy that allows read-only inspection while explicitly denying `write_file(<cwd>/**)` and mutating git/filesystem commands.
-- **Native Cross-Platform Support (macOS / Linux / WSL2 / Native Windows, v0.6.5)**: auto-detects the official Windows install path `%LOCALAPPDATA%\agy\bin\agy.exe` (preferring `.exe` over `.cmd`/`.bat`), uses platform-aware `PATH` delimiters (`;` / `:`) while preserving Windows `Path` casing, launches `.cmd` shims safely via `ComSpec` without Node 22/24 `EINVAL` or `DEP0190`, delivers arbitrarily large prompts/diffs via official `--input-format stream-json` over `stdin` (eliminating Windows 8KB/32KB command-line limits), and extends read-only command denies for Windows.
 - **SSH Auth Resilience**: strips `SSH_CONNECTION`, `SSH_CLIENT`, and `SSH_TTY` from `agy` subprocess environments so macOS Keychain OAuth stays reliable even when DSH or tests run over SSH.
 - **Atomic Persistence**: session modes, model preferences, grill transcripts, and run state are written atomically with `0600` permissions under `$DSH_HOME/agy-pilot/`.
 
 ---
-
-### 4. Reliability & Evidence Chain Hardening (v0.7.0)
-- **Hard Audit State Machine**: entry gates block invalid phases (`AUDIT_PHASE_BLOCKED`), finalized/cap re-audits (`AUDIT_ALREADY_FINALIZED` / `AUDIT_MAX_ROUNDS_REACHED`), and empty `verification_summary` (`VERIFICATION_SUMMARY_REQUIRED`), with explicit `force_re_audit=true` override; `maxReviewRounds` unified as total audit rounds including initial audit; host-side consistency downgrade for inconsistent `PASS` verdicts and deterministic `next_action`; audit failures roll back to `prevPhase` with structured `lastError`.
-- **Accurate Per-Round Wall Time, Abort Attribution & Observed Reads**: separates `wallDurationSeconds` from CLI cumulative `agyCumulativeDurationSeconds` (fixing `--resume` drift); unified `errorCode` (`PLUGIN_UNLOAD` / `CALLER_TIMEOUT` / `USER_ABORT` / `HARD_TIMEOUT` etc.); captures real `observedReadFiles` directly from `stream-json` tool events.
-- **Non-Git Manifest-First Baseline**: budget-guarded fingerprints & small text pre-images (5000 files / depth 8 / 3s / 64KB per file / 4MB pre-image / 50MB LRU cap) with sensitive/symlink/build exclusions and honest `manifest_only`/`partial` degradation; fixes `git_unborn_head` vs `not_a_git_repo` classification.
-- **Git Diff Evidence Chain v1**: explicit `git_error` without pretending no changes; 4-tier risk ordering + per-file independent truncation + dual tracked/untracked sensitive filtering + `0600` redacted full diff artifacts mounted into read-only paths; unified `read_file` hints.
-- **Dual Read-Only Policies & Post-Call Write Fingerprint**: `inspect_plus` (default, preserves `/grill-me` scripting depth) and `strict` (read-only allowlist per platform); scoped `read_file` to workspace + artifact paths with credential denies; before/after workspace write fingerprint detects unexpected mutations.
-
-### 5. Incremental Delta Diff, P0 Coverage Gate, Boundary Check & Repo Map (v0.8.0)
-- **R2+ Incremental Delta Diff (External Temp `GIT_INDEX_FILE` Trees)**: Rework rounds receive only the `R(N-1) -> R(N)` delta diff (handles dirty working trees/unborn repos without touching real `.git/index` and never hashes sensitive files into `.git/objects`); full baseline artifact stays available for on-demand `read_file` and `audit-rN-delta.diff` is persisted with `0600`.
-- **Host-Observed P0 Truncation Coverage Gate**: Uses real `stream-json` tool calls (`observedReadFiles` / read-only commands) — never trusting model self-report — to downgrade `PASS` to `NEEDS_FIX` (`COV-1`) if any truncated/omitted P0 core file was not actually inspected; prompts pre-declare `REQUIRED INSPECTION (Truncated P0 Files)`.
-- **Pure-Local `owned_files` Boundary Check**: Zero extra AGY calls; compares changed files against declared `owned_files` / `read_only_files` and surfaces out-of-bounds and read-only violations directly into the audit prompt, Markdown, and `boundary_check`.
-- **Lightweight Pre-Scan Repo Map**: Hard-capped at 400ms / depth 3 / 120 entries / 4500 chars, excluding sensitive files, build/dependency dirs, and symlinks; pre-fed into round-1 `/grill-me` and standalone planning (skipped when resuming a grill conversation).
 
 ## Compliance & Account Safety
 
@@ -116,6 +100,10 @@ A common question when integrating Google Antigravity (`agy`) with external orch
    - AGY is invoked only at low-frequency human-initiated bookends (intent alignment, planning, and final audit), while high-volume parallel execution runs on your own DSH worker models;
    - Built-in **60s / 300s TTL caching and in-flight deduplication** prevent polling bursts against `agy usage` / `agy models`, while surfacing official 5-hour and weekly limits right in the UI so you stay cleanly within quota.
 
+> **Official Google Antigravity FAQ Confirmation ([antigravity.google/docs/faq](https://antigravity.google/docs/faq))**:
+>
+> *"Running the unmodified Antigravity harness through its supported interfaces is permitted—including wrapping it with a third-party UI (for example, via Agent Client Protocol), calling it as a tool or subagent from another harness, using the Antigravity CLI in headless mode, or configuring it through supported customization and extension mechanisms..."*
+>
 > **Disclaimer**: This is an independent community open-source plugin and is not affiliated with or endorsed by Google. Always use it with your own authorized Antigravity account for legitimate personal/team development in compliance with Google's Terms of Service.
 
 ---
@@ -124,18 +112,11 @@ A common question when integrating Google Antigravity (`agy`) with external orch
 
 1. **DeepSeek Harness (DSH)** `>= 0.3.0-rc.4` or `0.4.x` (Node.js `>= 22`)
 2. **Google Antigravity CLI (`agy`)** installed and authenticated on the same host as DSH:
-   - **macOS / Linux / WSL2**:
-     ```bash
-     curl -fsSL https://antigravity.google/cli/install.sh | bash
-     agy login
-     agy login --status
-     ```
-   - **Native Windows (PowerShell)** (installs to `%LOCALAPPDATA%\agy\bin\agy.exe`, auto-detected in v0.6.5+):
-     ```powershell
-     irm https://antigravity.google/cli/install.ps1 | iex
-     agy login
-     agy login --status
-     ```
+   ```bash
+   curl -fsSL https://antigravity.google/cli/install.sh | bash
+   agy login
+   agy login --status
+   ```
 
 ---
 
@@ -229,16 +210,36 @@ Most preferences can be toggled live from the hover popover. Profile-level defau
     auditSessionMode: fresh          # Round 1 audit: fresh | resume_plan
     defaultIntentMode: grill         # Default intent mode: grill | boost | direct
     defaultGrillEngine: agy          # Default grill engine: agy | dsh
+    defaultComputeProfile: balanced  # Compute profile: balanced | local_abundant
+    modelConstraints: []             # Optional model concurrency/grandchildren/fault constraints
     maxGrillRounds: 5                # Max interview rounds (1-8)
     defaultConfirmBeforeExecute: true
     maxReviewRounds: 2               # Max total audit rounds including initial audit (1-5)
-    timeoutMs: 900000                # Single AGY invocation timeout (ms; use outer > 900000 if wrapped in run_code)
-    readOnlyPolicy: inspect_plus      # Read-only policy: inspect_plus (default) | strict
-    allowSshInspect: false           # Allow ssh/scp/rsync during read-only phases (default false)
-    strictCoverageGate: true         # Strict P0 truncated-file inspection coverage gate (default true)
-    enableRepoMap: true              # Pre-feed lightweight Repo Map before planning/first grill round (default true)
+    checkpointReviewModel: ""        # Optional model ID for mid-flight checkpoint review
+    maxCheckpointReviews: 3          # Max event-driven checkpoint reviews per run (1-6)
+    leadWriteGuard: block            # D0 Lead source-write guard in swarm_parallel: block | warn | off
+    leadReadStreakThreshold: 3       # Consecutive D0 source reads before zero-overhead brake (2-10)
+    timeoutMs: 900000                # Single AGY invocation timeout (ms)
     maxDiffChars: 45000              # Inline git diff cap sent to audit
 ```
+
+### v0.9.0 Planning Governance & Execution Loop
+- **Dual Compute Profiles (`computeProfile`)**: `balanced` (default concise vertical-slice) vs `local_abundant` (unlocks `best_of_n`, `simulation`, and tight vertical-slice loops while still forbidding big-bang waterfalls and review theater). Toggle live in the popover or via `/agy-pilot profile balanced|local_abundant`.
+- **Three-Tier Non-Git Safety**: new standalone subprojects (`project_init_dir`) get safe `.gitignore` + `git init` + zero-config wave commits; existing non-Git dirs stay untouched with budgeted wave snapshots; preexisting mixed/large dirs refuse `git init`.
+- **Zero-AGY Wave Checkpoint Gate (`agy_wave_checkpoint`)**: validates `owned_files` boundaries, records Git commit (isolated branches/subprojects only) or snapshot checkpoints, pauses mechanically at `milestone_stop_after_wave` (`checkpoint_paused`), and offers read-only `preview_rollback` (destructive write rollback is reserved for v0.9.1).
+- **Non-Blocking Plan Alerts & `modelConstraints`**: surfaces red/yellow governance alerts (`SCALE_LIMIT`, `REVIEW_THEATER`, `EXCESSIVE_GRANDCHILDREN`, `UNBOUNDED_LOOP_GATE`, `NO_MILESTONE_STOP`), separates same-wave tasks exceeding `maxConcurrency`, blocks disallowed grandchildren, and instructs circuit-breaking without silent model fallback.
+- **Mid-Flight Amendments (`agy_amend_plan`) & Cross-Session Continuation (`continue_from_run_id`)**: amends active contracts so `agy_audit` and the DAG stay aligned; auto-supersedes stale `awaiting_confirmation` runs; supports clean milestone handoff across sessions.
+- **3-Pass DAG Worker Matching**: enforces `T<n>-` subagent naming in protocol and falls back to unique role slug and token-overlap matching in `client.js`.
+
+### v0.9.1 Event-Driven Mid-Flight Checkpoint Review & One-Click Steer Card
+- **Event-Driven AGY Mid-Flight Inspection (`agy_wave_checkpoint(ai_review=true)`)**: fires only on high-value events (first E2E visual/integrated artifacts or repeated error circuit-breakers), reads screenshots/references via `read_file`, and returns `CONTINUE / STEER / HALT` plus optional `suggested_amendment` (capped by `maxCheckpointReviews`, default 3).
+- **One-Click Steer / Halt Card & `POST /api/agy-pilot/steer`**: `STEER`/`HALT` pauses at `checkpoint_paused` and saves `pending_steer` (**never auto-sends or overrides Goal**); the War-Room UI lets the user edit the prompt, optionally sync `suggested_amendment`, choose `Queue` or `Steer` delivery, and deliver directly into the live DSH session via authenticated `ctx.agents` (returns `409 AGENT_NOT_ACTIVE` + copyable text when inactive).
+- **Artifact Path Sandboxing**: `sanitizeCheckpointArtifactPaths` rejects sensitive filenames, disallowed extensions, path traversal/symlink escapes, and oversized files, capping at 8 paths.
+
+### v0.9.2 D0 Lead Write Hard-Guard, Zero-Overhead Read-Streak Brake & Anti-Glue Planning
+- **D0 Lead Write Hard-Guard (`ctx.tools.guard`)**: During `swarm_parallel` execution, blocks D0 Lead mutation calls (`write`/`edit`/`apply_patch`/`str_replace_editor` and shell source writes) targeting worker `owned_files` or business source code across both direct calls and PTC `run_code` sub-calls. Exempts D1/D2 subagents (`delegationDepth >= 1`), `serial_steps`, docs/briefs, verification commands, and `git commit`. Configurable via `leadWriteGuard: block | warn | off`.
+- **Zero-Overhead Consecutive Source-Read Brake (`tools/post-execute`)**: Injects 0 bytes on healthy turns; only appends one concise `additionalContexts` nudge after `leadReadStreakThreshold` (default 3) consecutive direct source reads by D0 Lead, resetting on `subagent` dispatch or checkpoints.
+- **Anti-Glue Planning (`buildPlanPrompt`)**: Requires shared preparation tasks (asset fetches/compression, shared loaders, SW caches, test harnesses) to be explicit named tasks (`T0`/`T_prep`) with `owned_files` so the D0 Lead never absorbs unassigned glue work or idles during single-worker bottleneck waves.
 
 ---
 
@@ -247,16 +248,15 @@ Most preferences can be toggled live from the hover popover. Profile-level defau
 ```text
 dsh-agy-pilot/
 ├── index.js                # Cordis host entry point & Config schema
-├── client.js               # DSH Web composer toggle, live progress dock, popover & Pilot Command SVG DAG tab
+├── client.js               # DSH Web composer toggle & hover control/quota popover
 ├── cordis.patch.yml        # Bundle auto-registration patch
 ├── lib/
 │   ├── host-core.mjs       # Tools, slash commands, prompt guardrails, authenticated HTTP routes
-│   ├── shadow-session.mjs  # Shadow subagent session projector (native Fleet integration & historical backfill)
 │   ├── agy-runner.mjs      # agy CLI wrapper (stream-json / usage / models / read-only settings)
 │   ├── schemas.mjs         # JSON Schemas, DAG conflict separation, Markdown renderers
 │   ├── git-worktree.mjs    # Git repo track classifier, outer task worktree & diff collector
 │   └── state-store.mjs     # 0600 atomic persistence (modes, prefs, grills, runs)
-└── tests/                  # Zero-dependency unit tests using Node's built-in node:test (20 tests)
+└── tests/                  # Zero-dependency unit tests using Node's built-in node:test
 ```
 
 Run syntax checks and unit tests:

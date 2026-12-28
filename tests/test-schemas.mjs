@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import {
   checkOwnedFilesBoundary,
   evaluateAuditCoverage,
+  getEffectivePlan,
+  normalizeModelConstraints,
   pathsOverlap,
+  renderCheckpointReviewMarkdown,
+  validateAndNormalizeCheckpointReview,
   validateAndNormalizePlan,
   validateAndNormalizeAudit,
   renderPlanMarkdown,
@@ -302,4 +306,144 @@ test('checkOwnedFilesBoundary flags out-of-bounds and read_only_files violations
   });
   assert.equal(bcNone.applicable, false);
   assert.equal(bcNone.outOfBoundsFiles.length, 0);
+});
+
+test('v0.9.0 validateAndNormalizePlan enforces modelConstraints, remaps milestone_stop_after_wave, sanitizes project_init_dir, and emits soft planAlerts', () => {
+  const constraints = normalizeModelConstraints([
+    { pattern: 'Qwen*', maxConcurrency: 1, allowGrandchildren: false, onRepeatedError: 'escalate_no_fallback', note: 'local TP4' },
+  ]);
+  const res = validateAndNormalizePlan(
+    {
+      summary: '3D math island',
+      execution_mode: 'swarm_parallel',
+      risk_level: 'high',
+      needs_worktree: false,
+      project_init_dir: '../escape-parent',
+      milestone_stop_after_wave: 3,
+      interface_contracts: ['IC1'],
+      tasks: [
+        { id: 'T1', title: 'art bible', wave: 1, depends_on: [], role: 'art-director', strategy: 'implement', model_hint: 'Qwen4-35B-A3B-DUO', allow_grandchildren: true, owned_files: ['docs/art.md'], read_only_files: [], instructions: '请开孙代理并行分析帧', verify_cmd: '' },
+        { id: 'T2', title: 'ui visual', wave: 1, depends_on: [], role: 'ui-visual', strategy: 'best_of_n', model_hint: 'Qwen4-35B-A3B-DUO', allow_grandchildren: false, owned_files: ['src/ui.ts'], read_only_files: [], instructions: 'do ui', verify_cmd: '' },
+        { id: 'T3', title: '专家评审A', wave: 3, depends_on: ['T1', 'T2'], role: 'reviewer-a', strategy: 'review', owned_files: [], read_only_files: [], instructions: '评审A', verify_cmd: '' },
+        { id: 'T4', title: '专家评审B', wave: 3, depends_on: ['T1', 'T2'], role: 'reviewer-b', strategy: 'review', owned_files: [], read_only_files: [], instructions: '评审B', verify_cmd: '' },
+        { id: 'T5', title: '专家评审C', wave: 3, depends_on: ['T1', 'T2'], role: 'reviewer-c', strategy: 'review', owned_files: [], read_only_files: [], instructions: '评审C', verify_cmd: '' },
+        { id: 'T6', title: 'gate', wave: 4, depends_on: ['T3', 'T4', 'T5'], role: 'qa', strategy: 'verify', allow_grandchildren: true, owned_files: [], read_only_files: [], instructions: '反复闭环直到达标 9/10', verify_cmd: '' },
+      ],
+      global_verify_cmds: ['npm test'],
+      acceptance_criteria: ['直到完美为止'],
+      risks: [],
+    },
+    { computeProfile: 'balanced', modelConstraints: constraints },
+  );
+
+  // Traversal project_init_dir rejected
+  assert.equal(res.plan.project_init_dir, '');
+  // Qwen tasks separated across waves because maxConcurrency=1
+  const t1 = res.plan.tasks.find((t) => t.id === 'T1');
+  const t2 = res.plan.tasks.find((t) => t.id === 'T2');
+  assert.notEqual(t1.wave, t2.wave);
+  // T1 grandchildren force-blocked by modelConstraint
+  assert.equal(t1.allow_grandchildren, false);
+  // Soft alerts emitted
+  const codes = new Set(res.planAlerts.map((a) => a.code));
+  assert.ok(codes.has('MODEL_GRANDCHILDREN_BLOCKED'));
+  assert.ok(codes.has('REVIEW_THEATER'));
+  assert.ok(codes.has('UNBOUNDED_LOOP_GATE'));
+  assert.ok(res.plan.milestone_stop_after_wave >= 1);
+
+  // Valid relative project_init_dir accepted & wave-scoped boundary check ignores skipped tasks
+  const clean = validateAndNormalizePlan({
+    summary: 'ok',
+    execution_mode: 'swarm_parallel',
+    risk_level: 'low',
+    needs_worktree: false,
+    project_init_dir: './my-new-app/',
+    milestone_stop_after_wave: 2,
+    interface_contracts: [],
+    tasks: [
+      { id: 'T1', title: 'w1', wave: 1, depends_on: [], role: 'dev', owned_files: ['src/w1.js'], read_only_files: [], instructions: '', verify_cmd: '' },
+      { id: 'T2', title: 'w2', wave: 2, depends_on: ['T1'], role: 'dev', owned_files: ['src/w2.js'], read_only_files: [], instructions: '', verify_cmd: '' },
+      { id: 'T3', title: 'dropped', wave: 2, depends_on: ['T1'], role: 'dev', owned_files: ['src/w3.js'], read_only_files: [], instructions: '', verify_cmd: '' },
+    ],
+    global_verify_cmds: [],
+    acceptance_criteria: ['orig'],
+    risks: [],
+  });
+  assert.equal(clean.plan.project_init_dir, 'my-new-app');
+  const eff = getEffectivePlan({
+    plan: clean.plan,
+    skippedTaskIds: ['T3'],
+    amendments: [{ acceptance_criteria: ['revised-mvp'], milestone_stop_after_wave: 1, notes: 'stop early' }],
+  });
+  assert.deepEqual(eff.acceptance_criteria, ['revised-mvp']);
+  assert.equal(eff.milestone_stop_after_wave, 1);
+  assert.equal(eff.activeTasks.length, 2);
+  assert.equal(eff.tasks.find((t) => t.id === 'T3').skipped, true);
+
+  const bcWave1 = checkOwnedFilesBoundary({
+    diffInfo: { manifest: { files: [{ path: 'src/w1.js' }, { path: 'src/w2.js' }] } },
+    plan: eff,
+    wave: 1,
+    skippedTaskIds: ['T3'],
+  });
+  assert.deepEqual(bcWave1.outOfBoundsFiles, ['src/w2.js']);
+
+  const bcCum2 = checkOwnedFilesBoundary({
+    diffInfo: { manifest: { files: [{ path: 'src/w1.js' }, { path: 'src/w2.js' }] } },
+    plan: eff,
+    wave: 2,
+    cumulativeUpToWave: true,
+    skippedTaskIds: ['T3'],
+  });
+  assert.deepEqual(bcCum2.outOfBoundsFiles, []);
+
+  const md = renderPlanMarkdown({
+    runId: 'ap-v090',
+    planModel: 'gemini-4-neon-xhigh',
+    computeProfile: 'local_abundant',
+    continuedFromRunId: 'ap-prev',
+    workDir: '/tmp/x',
+    plan: res.plan,
+    warnings: res.warnings,
+    planAlerts: res.planAlerts,
+  });
+  assert.match(md, /local_abundant/);
+  assert.match(md, /规划治理预警/);
+  assert.match(md, /ap-prev/);
+});
+
+test('v0.9.1 validateAndNormalizeCheckpointReview handles CONTINUE/STEER/HALT, downgrades blocker CONTINUE, and synthesizes fallback steer_prompt', () => {
+  // CONTINUE clean
+  const cont = validateAndNormalizeCheckpointReview({
+    verdict: 'CONTINUE',
+    confidence: 92,
+    diagnosis: '进展符合预期',
+    findings: [],
+    steer_prompt: '',
+    suggested_amendment: { reason: '', drop_task_ids: [], acceptance_criteria: [], milestone_stop_after_wave: 0, notes: '' },
+  });
+  assert.equal(cont.verdict, 'CONTINUE');
+  assert.equal(cont.confidence, 92);
+  assert.equal(cont.consistency_warnings.length, 0);
+
+  // CONTINUE with blocker finding -> downgraded to STEER + fallback steer_prompt synthesized
+  const upgraded = validateAndNormalizeCheckpointReview({
+    verdict: 'CONTINUE',
+    confidence: 85,
+    diagnosis: '标题页盖了遮罩',
+    findings: [{ severity: 'blocker', category: 'visual', target: 'TitleScreen.tsx', detail: '2D sticker & white overlay' }],
+    steer_prompt: '',
+    suggested_amendment: { reason: 'fix visual', drop_task_ids: ['T99'], acceptance_criteria: ['3D title'], milestone_stop_after_wave: 2, notes: 'mvp' },
+  });
+  assert.equal(upgraded.verdict, 'STEER');
+  assert.ok(upgraded.consistency_warnings.some((w) => /STEER/.test(w)));
+  assert.ok(upgraded.consistency_warnings.some((w) => /steer_prompt/.test(w)));
+  assert.match(upgraded.steer_prompt, /TitleScreen\.tsx/);
+  assert.deepEqual(upgraded.suggested_amendment.drop_task_ids, ['T99']);
+  assert.equal(upgraded.suggested_amendment.milestone_stop_after_wave, 2);
+
+  const md = renderCheckpointReviewMarkdown({ runId: 'ap-cp', auditModel: 'gemini-4-neon-xhigh' }, 2, upgraded, { trigger: 'milestone_artifacts' });
+  assert.match(md, /STEER/);
+  assert.match(md, /TitleScreen\.tsx/);
+  assert.match(md, /建议纠偏指令/);
 });
