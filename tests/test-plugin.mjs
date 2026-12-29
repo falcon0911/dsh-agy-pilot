@@ -1624,3 +1624,185 @@ test('v0.9.2 AGY icon uses official Antigravity logo across icon.svg and client.
   assert.equal(clientText.includes('🧭 AGY 领航全景'), false, 'compass emoji in AGY titles should be replaced by AgyLogoIcon');
   assert.match(clientText, /🧭 建议纠偏 STEER/);
 });
+
+test('v0.9.3 end-to-end: clean wave commits, prev..HEAD OOB union, host auto first-visual review, Chinese worktree slug, and live HEAD handoffSummary', async () => {
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v093-e2e-'));
+  try {
+    const repoDir = path.join(tmpBase, '示例项目App');
+    const wtBase = path.join(tmpBase, 'worktrees');
+    fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });
+    execFileSync('git', ['init', '-b', 'main'], { cwd: repoDir, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repoDir, stdio: 'ignore' });
+    fs.writeFileSync(path.join(repoDir, 'src/core.ts'), 'export const v = 0;\n');
+    execFileSync('git', ['add', 'src/core.ts'], { cwd: repoDir, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: repoDir, stdio: 'ignore' });
+
+    const reviewCalls = [];
+    const planCalls = [];
+    const mockRunner = {
+      async checkAgyHealth() { return { ok: true, statusText: 'ok' }; },
+      async fetchAgyUsage() { return { ok: true, groups: [] }; },
+      async fetchAgyModels() { return { ok: true, models: [] }; },
+      async runAgyPlan(opts) {
+        planCalls.push(opts);
+        return {
+          conversationId: `plan-${planCalls.length}`,
+          wallDurationSeconds: 1.5,
+          readTelemetry: { uniqueReadCount: 4, totalReadCalls: 4, duplicateReadFiles: [] },
+          structuredOutput: {
+            summary: 'Rig 动效与视觉体检',
+            execution_mode: 'swarm_parallel',
+            risk_level: 'medium',
+            needs_worktree: true,
+            interface_contracts: ['IC-v093'],
+            tasks: [
+              { id: 'T1', title: 'Rig 动效升级', wave: 1, depends_on: [], role: 'rig-dev', owned_files: ['src/core.ts'], read_only_files: [], instructions: 'update core', verify_cmd: '' },
+              { id: 'T2', title: 'Wave 2 场景与文档', wave: 2, depends_on: ['T1'], role: 'scene-dev', owned_files: ['src/scene.ts'], read_only_files: [], instructions: 'update scene', verify_cmd: '' },
+            ],
+            global_verify_cmds: ['npm test'],
+            acceptance_criteria: ['clean visuals'],
+            risks: [],
+          },
+        };
+      },
+      async runAgyCheckpointReview(opts) {
+        reviewCalls.push(opts);
+        return {
+          conversationId: `cp-rev-${reviewCalls.length}`,
+          wallDurationSeconds: 1.2,
+          observedReadFiles: opts.artifactPaths,
+          structuredOutput: {
+            verdict: 'CONTINUE',
+            confidence: 86,
+            diagnosis: '基线对比无退化，但绝对底线发现角色模型四眼重影',
+            findings: [{ severity: 'major', category: 'visual', target: 'reviews/dsh-wave1/crops/05-chonk.png', detail: '四眼幽灵穿模' }],
+            visual_checks: {
+              baseline_regression: [{ item: '基线回归', status: 'N/A', evidence: '无参考基线图' }],
+              absolute_ux_baseline: [{ item: '穿模与重影', status: 'FAIL', evidence: '角色模型出现四眼重叠' }],
+            },
+            steer_prompt: '',
+            suggested_amendment: { reason: '', drop_task_ids: [], acceptance_criteria: [], milestone_stop_after_wave: 0, notes: '' },
+          },
+        };
+      },
+      async runAgyAudit() {
+        return {
+          conversationId: 'aud-v093',
+          wallDurationSeconds: 1.1,
+          observedReadFiles: ['src/core.ts', 'src/scene.ts'],
+          structuredOutput: {
+            verdict: 'PASS',
+            score: 97,
+            summary: '返工后全项通过',
+            criteria_results: [{ criterion: 'clean visuals', met: true, evidence: 'verified' }],
+            issues: [],
+            verification_notes: 'npm test PASS',
+            next_action: 'deliver',
+          },
+        };
+      },
+    };
+
+    const { ctx, tools, routes } = createMockCordisCtx();
+    const stateDir = path.join(tmpBase, 'state');
+    applyAgyPilot(
+      ctx,
+      { stateDir, worktreesBaseDir: wtBase, enableRepoMap: false },
+      { runner: mockRunner },
+    );
+
+    const agent = { session: { id: 'sess-v093-e2e', cwd: repoDir } };
+    const planOut = await tools.get('agy_plan').execute({ task: 'polish 3d', auto_confirm: true }, { agent });
+    assert.equal(planOut.phase, 'executing');
+    // 1. Chinese repo name worktree slug must NOT have leading hyphen
+    assert.equal(path.basename(planOut.work_dir).startsWith('-'), false, `bad worktree basename: ${planOut.work_dir}`);
+    assert.match(path.basename(planOut.work_dir), /^App-rig-/);
+
+    const wtDir = planOut.work_dir;
+    // 2. Wave 1: D0 manually commits owned src/core.ts AND out-of-bounds src/rogue.ts, PLUS writes reviews/ PNGs + gate logs
+    fs.writeFileSync(path.join(wtDir, 'src/core.ts'), 'export const v = 1;\n');
+    fs.writeFileSync(path.join(wtDir, 'src/rogue.ts'), 'export const bad = true;\n');
+    execFileSync('git', ['add', 'src/core.ts', 'src/rogue.ts'], { cwd: wtDir, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'D0 early manual commit'], { cwd: wtDir, stdio: 'ignore' });
+
+    fs.mkdirSync(path.join(wtDir, 'reviews/dsh-wave1/screenshots'), { recursive: true });
+    fs.mkdirSync(path.join(wtDir, 'reviews/dsh-wave1/crops'), { recursive: true });
+    fs.writeFileSync(path.join(wtDir, 'reviews/dsh-wave1/screenshots/01-title.png'), 'FAKEPNG1');
+    fs.writeFileSync(path.join(wtDir, 'reviews/dsh-wave1/crops/05-chonk.png'), 'FAKEPNG2');
+    fs.writeFileSync(path.join(wtDir, 'reviews/dsh-wave1/gate1.out'), 'ok\n');
+
+    // Call agy_wave_checkpoint(wave=1) with ai_review=false -> host must STILL catch OOB manual commit, block reviews/ commit, AND auto-trigger 1st visual review
+    const cp1 = await tools.get('agy_wave_checkpoint').execute(
+      { run_id: planOut.run_id, wave: 1, ai_review: false, completed_task_ids: ['T1'], wave_summary: 'wave 1 done' },
+      { agent },
+    );
+    // P0-a: reviews/ PNG & logs must NOT be committed to Git
+    const trackedAfterW1 = execFileSync('git', ['ls-files'], { cwd: wtDir, encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
+    assert.equal(trackedAfterW1.some((f) => f.startsWith('reviews/')), false);
+    assert.ok(cp1.checkpoint.skippedArtifactFiles.includes('reviews/dsh-wave1/crops/05-chonk.png'));
+    assert.ok(cp1.checkpoint.skippedArtifactFiles.includes('reviews/dsh-wave1/gate1.out'));
+    // P0-b: D0 early manual commit out-of-bounds src/rogue.ts must be caught via prev..HEAD union
+    assert.ok(cp1.boundary_check.outOfBoundsFiles.includes('src/rogue.ts'));
+    // P1-3: Host auto-triggered first visual review + dual-table FAIL upgraded CONTINUE -> STEER -> checkpoint_paused
+    assert.equal(cp1.ai_review, true);
+    assert.equal(cp1.auto_visual_review, true);
+    assert.equal(reviewCalls.length, 1);
+    assert.equal(cp1.phase, 'checkpoint_paused');
+    assert.equal(cp1.pending_steer?.verdict, 'STEER');
+    assert.equal(cp1.pending_steer?.autoTriggered, true);
+    assert.ok(reviewCalls[0].artifactPaths.some((p) => p.endsWith('05-chonk.png')));
+
+    // 3. Resume and run Wave 2 with more screenshots -> host must NOT auto-trigger a 2nd visual review
+    await tools.get('agy_confirm_plan').execute({ run_id: planOut.run_id, action: 'resume' }, { agent });
+    fs.writeFileSync(path.join(wtDir, 'src/scene.ts'), 'export const s = 2;\n');
+    fs.writeFileSync(path.join(wtDir, 'reviews/dsh-wave1/screenshots/02-world.png'), 'FAKEPNG3');
+    const cp2 = await tools.get('agy_wave_checkpoint').execute(
+      { run_id: planOut.run_id, wave: 2, completed_task_ids: ['T2'], wave_summary: 'wave 2 done' },
+      { agent },
+    );
+    assert.equal(cp2.auto_visual_review, undefined);
+    assert.equal(reviewCalls.length, 1, 'host must only auto-trigger once for the first visual wave');
+    const w2CommitSha = cp2.checkpoint.commitSha;
+    assert.ok(w2CommitSha && w2CommitSha.length === 40);
+
+    // 4. Rework commit AFTER Wave 2 -> agy_audit PASS must sync live HEAD & HEAD^{tree} into handoffSummary
+    fs.writeFileSync(path.join(wtDir, 'src/scene.ts'), 'export const s = 3; // rework fix\n');
+    execFileSync('git', ['add', 'src/scene.ts'], { cwd: wtDir, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'rework after audit'], { cwd: wtDir, stdio: 'ignore' });
+    const reworkHead = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: wtDir, encoding: 'utf8' }).trim();
+    const reworkTree = execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { cwd: wtDir, encoding: 'utf8' }).trim();
+    assert.notEqual(reworkHead, w2CommitSha);
+
+    const auditOut = await tools.get('agy_audit').execute(
+      { run_id: planOut.run_id, verification_summary: 'npm test -> 0' },
+      { agent },
+    );
+    assert.equal(auditOut.verdict, 'PASS');
+
+    const savedRun = JSON.parse(fs.readFileSync(path.join(stateDir, 'runs', `${planOut.run_id}.json`), 'utf8'));
+    assert.equal(savedRun.handoffSummary.latestCommitSha, reworkHead);
+    assert.equal(savedRun.handoffSummary.latestTreeSha, reworkTree);
+
+    // 5. Post-audit archive commit (e.g. EVOLUTION_LOG) -> continue_from_run_id refreshes live HEAD & HEAD^{tree}
+    fs.writeFileSync(path.join(wtDir, 'EVOLUTION_LOG.md'), '# archived\n');
+    execFileSync('git', ['add', 'EVOLUTION_LOG.md'], { cwd: wtDir, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'archive evolution log'], { cwd: wtDir, stdio: 'ignore' });
+    const archiveHead = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: wtDir, encoding: 'utf8' }).trim();
+    const archiveTree = execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { cwd: wtDir, encoding: 'utf8' }).trim();
+
+    const agentNext = { session: { id: 'sess-v093-next', cwd: repoDir } };
+    await tools.get('agy_plan').execute(
+      { task: 'milestone 2', continue_from_run_id: planOut.run_id, auto_confirm: false },
+      { agent: agentNext },
+    );
+    assert.equal(planCalls[1].priorHandoff.latestCommitSha, archiveHead);
+    assert.equal(planCalls[1].priorHandoff.latestTreeSha, archiveTree);
+
+    // 6. STATE_PATH exposes autoVisualCheckpointReview=true
+    const st = await (await routes.get(STATE_PATH).fetch(new Request('http://localhost/api/agy-pilot/state?sessionId=sess-v093-e2e'))).json();
+    assert.equal(st.config.autoVisualCheckpointReview, true);
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+});

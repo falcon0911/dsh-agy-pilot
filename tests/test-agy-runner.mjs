@@ -12,6 +12,7 @@ import {
   buildReadOnlySettings,
   captureWorkspaceWriteFingerprint,
   compareWorkspaceWriteFingerprint,
+  discoverWaveVisualArtifacts,
   extractJsonFallback,
   parseAgyModelsOutput,
   parseAgyUsageOutput,
@@ -597,6 +598,95 @@ test('v0.9.1 sanitizeCheckpointArtifactPaths blocks sensitive/traversal/symlink/
     });
     assert.match(promptErr, /Qwen HTTP 500 x2/);
     assert.match(promptErr, /HALT/);
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+});
+
+test('v0.9.3 prompts enforce doc-after-impl, planning read dedup, dual-table visual rubric, visual artifact discovery, and readTelemetry', async () => {
+  const planPrompt = buildPlanPrompt({
+    task: 'Build CLI and lookdev polish',
+    cwd: '/tmp/app',
+    repoInfo: { isGit: true, track: 'generic_git', branch: 'main' },
+    boostMode: true,
+    computeProfile: 'local_abundant',
+  });
+  assert.match(planPrompt, /NO BLIND PARALLEL DOCS WITH IMPLEMENTATION/);
+  assert.match(planPrompt, /PLANNING READ EFFICIENCY & DEDUPLICATION/);
+  assert.match(planPrompt, /report\.json/);
+  assert.match(planPrompt, /~10-25 high-signal files/);
+
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-v093-runner-'));
+  try {
+    const workDir = path.join(tmpBase, 'work');
+    fs.mkdirSync(path.join(workDir, 'reviews/dsh-wave1/screenshots'), { recursive: true });
+    fs.mkdirSync(path.join(workDir, 'reviews/dsh-wave1/crops'), { recursive: true });
+    fs.mkdirSync(path.join(workDir, 'web/public/textures'), { recursive: true });
+    fs.mkdirSync(path.join(workDir, 'web/public'), { recursive: true });
+
+    const changedFiles = ['web/public/textures/grass.png', 'web/public/favicon.png'];
+    fs.writeFileSync(path.join(workDir, 'web/public/textures/grass.png'), 'TEX');
+    fs.writeFileSync(path.join(workDir, 'web/public/favicon.png'), 'ICON');
+    for (let i = 1; i <= 10; i++) {
+      const rel = `reviews/dsh-wave1/screenshots/${String(i).padStart(2, '0')}-screen.png`;
+      fs.writeFileSync(path.join(workDir, rel), 'SHOT');
+      changedFiles.push(rel);
+    }
+    for (let i = 1; i <= 5; i++) {
+      const rel = `reviews/dsh-wave1/crops/0${i}-closeup.png`;
+      fs.writeFileSync(path.join(workDir, rel), 'CROP');
+      changedFiles.push(rel);
+    }
+
+    const disc = discoverWaveVisualArtifacts({ workDir, changedFiles, maxPaths: 8 });
+    assert.equal(disc.totalDiscovered, 15);
+    assert.equal(disc.validPaths.length, 8);
+    assert.equal(disc.validPaths.some((p) => /grass\.png|favicon\.png/.test(p)), false);
+    assert.ok(disc.validPaths.filter((p) => p.includes('/crops/')).length === 4);
+    assert.ok(disc.validPaths.filter((p) => p.includes('/screenshots/')).length === 4);
+
+    const visPrompt = buildCheckpointReviewPrompt({
+      run: { workDir, task: '3D polish', plan: { summary: 's' } },
+      wave: 2,
+      trigger: 'milestone_artifacts',
+      artifactPaths: disc.validPaths,
+    });
+    assert.match(visPrompt, /baseline_regression/);
+    assert.match(visPrompt, /absolute_ux_baseline/);
+    assert.match(visPrompt, /穿模与重影/);
+    assert.match(visPrompt, /空间净空与对齐/);
+    assert.match(visPrompt, /底座与地面杂物/);
+
+    // Verify runAgyStructured deduplicates active progress for same step_id and tracks duplicate reads across step_ids
+    const fakeAgy = makeFakeAgyScript(
+      tmpBase,
+      `
+const evs = [
+  { event: 'init', conversation_id: 'conv-v093' },
+  { event: 'step_update', step_update: { step_id: 's1', step_type: 'tool', state: 'ACTIVE', tool_name: 'read_file', tool_info: { parameters: { Path: '/tmp/report.json' } } } },
+  { event: 'step_update', step_update: { step_id: 's1', step_type: 'tool', state: 'ACTIVE', tool_name: 'read_file', tool_info: { parameters: { Path: '/tmp/report.json' } } } },
+  { event: 'step_update', step_update: { step_id: 's2', step_type: 'tool', state: 'ACTIVE', tool_name: 'read_file', tool_info: { parameters: { Path: '/tmp/report.json' } } } },
+  { event: 'step_update', step_update: { step_id: 's3', step_type: 'tool', state: 'ACTIVE', tool_name: 'read_file', tool_info: { parameters: { Path: '/tmp/other.ts' } } } },
+  { event: 'result', result: { status: 'SUCCESS', conversation_id: 'conv-v093', structured_output: { ok: true } } },
+];
+for (const e of evs) process.stdout.write(JSON.stringify(e) + '\\n');
+`,
+    );
+    const progressMsgs = [];
+    const res = await runAgyStructured({
+      agyBin: fakeAgy,
+      cwd: workDir,
+      prompt: 'test',
+      model: 'gemini-4-neon-xhigh',
+      schema: { type: 'object' },
+      checkReadonly: false,
+      onProgress: (m) => progressMsgs.push(m),
+    });
+    const reportProgressCount = progressMsgs.filter((m) => m.includes('/tmp/report.json')).length;
+    assert.equal(reportProgressCount, 2, 'duplicate ACTIVE frame for same step_id s1 should emit only once');
+    assert.equal(res.readTelemetry.uniqueReadCount, 2);
+    assert.equal(res.readTelemetry.totalReadCalls, 3);
+    assert.deepEqual(res.readTelemetry.duplicateReadFiles, [{ target: '/tmp/report.json', count: 2 }]);
   } finally {
     fs.rmSync(tmpBase, { recursive: true, force: true });
   }

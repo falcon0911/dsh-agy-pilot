@@ -217,6 +217,7 @@ Most preferences can be toggled live from the hover popover. Profile-level defau
     maxReviewRounds: 2               # Max total audit rounds including initial audit (1-5)
     checkpointReviewModel: ""        # Optional model ID for mid-flight checkpoint review
     maxCheckpointReviews: 3          # Max event-driven checkpoint reviews per run (1-6)
+    autoVisualCheckpointReview: true # Host-enforced dual-table visual review on first screenshot wave
     leadWriteGuard: block            # D0 Lead source-write guard in swarm_parallel: block | warn | off
     leadReadStreakThreshold: 3       # Consecutive D0 source reads before zero-overhead brake (2-10)
     timeoutMs: 900000                # Single AGY invocation timeout (ms)
@@ -240,6 +241,13 @@ Most preferences can be toggled live from the hover popover. Profile-level defau
 - **D0 Lead Write Hard-Guard (`ctx.tools.guard`)**: During `swarm_parallel` execution, blocks D0 Lead mutation calls (`write`/`edit`/`apply_patch`/`str_replace_editor` and shell source writes) targeting worker `owned_files` or business source code across both direct calls and PTC `run_code` sub-calls. Exempts D1/D2 subagents (`delegationDepth >= 1`), `serial_steps`, docs/briefs, verification commands, and `git commit`. Configurable via `leadWriteGuard: block | warn | off`.
 - **Zero-Overhead Consecutive Source-Read Brake (`tools/post-execute`)**: Injects 0 bytes on healthy turns; only appends one concise `additionalContexts` nudge after `leadReadStreakThreshold` (default 3) consecutive direct source reads by D0 Lead, resetting on `subagent` dispatch or checkpoints.
 - **Anti-Glue Planning (`buildPlanPrompt`)**: Requires shared preparation tasks (asset fetches/compression, shared loaders, SW caches, test harnesses) to be explicit named tasks (`T0`/`T_prep`) with `owned_files` so the D0 Lead never absorbs unassigned glue work or idles during single-worker bottleneck waves.
+
+### v0.9.3 Empirical Hardening: Checkpoint Hygiene, Live HEAD Handoff, Auto First-Visual Review & Planning Discipline
+- **[P0] Clean Wave Checkpoints & `prev..HEAD` Boundary Union**: `commitWaveCheckpoint` excludes `reviews/`, `test-results/`, `playwright-report/`, transient logs (`*.log`/`*.out`/`.started`), and unowned/oversized binary media (PNG/JPG/MP4, etc.), unstaging them if pre-staged. `collectWaveDeltaUnion` unions committed `prevCheckpoint..HEAD` changes with working-tree deltas so early manual `git commit` calls by D0 can never bypass `owned_files` boundary checks.
+- **[P1] Live `HEAD` / `HEAD^{tree}` Sync in `handoffSummary`**: `buildRunHandoffSummary` and `continue_from_run_id` read live `git rev-parse HEAD` and `HEAD^{tree}` via `inspectGitHeadRefs`, ensuring post-rework and archive commits are never lost on milestone handoff.
+- **[P1] Host-Enforced First-Visual Checkpoint Review & Dual-Table Rubric**: With `autoVisualCheckpointReview: true`, the host automatically triggers one visual `ai_review` on the first wave producing screenshot/crop artifacts (`discoverWaveVisualArtifacts` prioritizes crops + evenly spaced screenshots while excluding static icons/textures). `CHECKPOINT_REVIEW_SCHEMA` and prompts enforce dual tables (`baseline_regression` + `absolute_ux_baseline` covering clipping/ghost meshes, clearance/alignment, base clutter, and readability), upgrading any `CONTINUE` with a visual `FAIL` to `STEER`.
+- **[P2] No Blind-Parallel Docs with Implementation**: Both `buildPlanPrompt` and `validateAndNormalizePlan` prevent usage/CLI/handoff doc tasks from running blindly in the same wave as code implementation peers, automatically injecting `depends_on` and emitting `BLIND_PARALLEL_DOC_SERIALIZED`.
+- **[P2] Unicode Worktree Slug Sanitization & Planning Read Deduplication**: `sanitizeWorktreeSegment` strips leading/trailing hyphens and dots so Chinese/Unicode repo names never yield flag-like paths (`-App-...`). `buildPlanPrompt` enforces batched, non-duplicate architect-level reads in `boostMode`, `runAgyStructured` deduplicates progress emissions and reports `readTelemetry`, and `buildRepoMap` surfaces immediate child `package.json` manifests (e.g. `web/package.json`).
 
 ---
 

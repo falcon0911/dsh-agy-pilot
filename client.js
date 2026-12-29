@@ -1,5 +1,5 @@
 /**
- * dsh-agy-pilot — Browser half v0.9.2.
+ * dsh-agy-pilot — Browser half v0.9.3.
  *
  * - Compact self-explanatory rounded-rectangle button in `conversation.input.right`:
  *   `AGY 领航 · 关` / `AGY 领航 · 确认` / `AGY 领航 · 全自动⚡` (and live elapsed
@@ -4542,11 +4542,16 @@ window.__ModuleLoader__.load({
 											h(
 												'ul',
 												{ className: 'dsh-ap_list' },
-												checkpointReviews.map((cr, i) =>
-													h(
+												checkpointReviews.map((cr, i) => {
+													const vcBase = Array.isArray(cr?.visualChecks?.baseline_regression) ? cr.visualChecks.baseline_regression : [];
+													const vcAbs = Array.isArray(cr?.visualChecks?.absolute_ux_baseline) ? cr.visualChecks.absolute_ux_baseline : [];
+													const vcAll = [...vcBase, ...vcAbs];
+													const vcFails = vcAll.filter((r) => r?.status === 'FAIL').length;
+													const vcTag = vcAll.length > 0 ? (vcFails > 0 ? ` · 视觉双表 FAIL ${vcFails}` : ` · 视觉双表 PASS`) : '';
+													return h(
 														'li',
 														{ key: cr.id || `cr-${i}` },
-														`Wave ${cr.wave} · ${cr.verdict || 'CONTINUE'} (${cr.confidence ?? '-'}%) · ${cr.trigger || 'manual'}${cr.diagnosis ? ` — ${cr.diagnosis}` : ''}`,
+														`Wave ${cr.wave} · ${cr.verdict || 'CONTINUE'} (${cr.confidence ?? '-'}%) · ${cr.trigger || 'manual'}${cr.autoTriggered ? ' [自动首波]' : ''}${vcTag}${cr.diagnosis ? ` — ${cr.diagnosis}` : ''}`,
 														cr.shadowSessionId
 															? h(
 																	'button',
@@ -4559,8 +4564,8 @@ window.__ModuleLoader__.load({
 																	'体检轨迹 ↗',
 																  )
 															: '',
-													),
-												),
+													);
+												}),
 											),
 										),
 									waveCheckpoints.length > 0 &&
@@ -4576,6 +4581,7 @@ window.__ModuleLoader__.load({
 														'li',
 														{ key: `cp-${cp.wave}-${i}` },
 														`Wave ${cp.wave} · ${cp.kind === 'git' ? (cp.commitSha ? `commit ${cp.commitSha.slice(0, 8)}` : `tree ${(cp.treeSha || '').slice(0, 8)}`) : `${cp.mode || 'snapshot'}/${cp.coverage || 'ok'}`} · 变更 ${(cp.changedFiles || []).length} 文件`,
+														cp.skippedArtifactFiles?.length > 0 ? ` · 滤除临时工件 ${cp.skippedArtifactFiles.length}` : '',
 														cp.boundaryCheck?.outOfBoundsFiles?.length > 0 ? ` · ⚠️ 越界 ${cp.boundaryCheck.outOfBoundsFiles.length}` : '',
 														cp.summary ? ` — ${cp.summary}` : '',
 													),

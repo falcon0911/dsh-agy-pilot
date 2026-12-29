@@ -447,3 +447,85 @@ test('v0.9.1 validateAndNormalizeCheckpointReview handles CONTINUE/STEER/HALT, d
   assert.match(md, /TitleScreen\.tsx/);
   assert.match(md, /建议纠偏指令/);
 });
+
+test('v0.9.3 validateAndNormalizePlan serializes blind-parallel usage docs after implementation peers without touching design specs', () => {
+  const res = validateAndNormalizePlan({
+    summary: 'CLI + handoff docs',
+    execution_mode: 'swarm_parallel',
+    risk_level: 'medium',
+    needs_worktree: true,
+    interface_contracts: [],
+    tasks: [
+      { id: 'T3', title: 'Wave 1 验收', wave: 1, depends_on: [], role: 'qa', strategy: 'verify', owned_files: ['reviews/w1'], read_only_files: [], instructions: 'run gate', verify_cmd: '' },
+      { id: 'T4', title: '实现 custom GLB 接入脚本与离线沙箱单测', wave: 2, depends_on: ['T3'], role: 'cli-dev', strategy: 'implement', owned_files: ['web/scripts/import-custom-glb.mjs', 'web/tests/import-custom-glb.test.mjs'], read_only_files: [], instructions: 'build cli', verify_cmd: '' },
+      { id: 'T5', title: '更新交接文档工具用法与环境变量规范', wave: 2, depends_on: ['T3'], role: 'doc-writer', strategy: 'implement', owned_files: ['docs/CLI_HANDOFF.md'], read_only_files: [], instructions: '写 import-custom-glb.mjs 用法与环境变量', verify_cmd: '' },
+      { id: 'T6', title: '后续场景升级', wave: 3, depends_on: ['T4', 'T5'], role: 'scene-dev', strategy: 'implement', owned_files: ['web/src/scene.tsx'], read_only_files: [], instructions: 'upgrade scene', verify_cmd: '' },
+    ],
+    global_verify_cmds: ['npm test'],
+    acceptance_criteria: ['all green'],
+    risks: [],
+  });
+
+  const t4 = res.plan.tasks.find((t) => t.id === 'T4');
+  const t5 = res.plan.tasks.find((t) => t.id === 'T5');
+  const t6 = res.plan.tasks.find((t) => t.id === 'T6');
+  assert.ok(t5.depends_on.includes('T4'), 'T5 usage doc must depend on T4 CLI implementation');
+  assert.ok(t5.wave > t4.wave, `T5 wave (${t5.wave}) must be strictly after T4 wave (${t4.wave})`);
+  assert.ok(t6.wave > t5.wave, `downstream T6 wave (${t6.wave}) must stay strictly after T5 wave (${t5.wave})`);
+  assert.ok(res.planAlerts.some((a) => a.code === 'BLIND_PARALLEL_DOC_SERIALIZED'));
+
+  // Non-usage upfront art spec in parallel with code should NOT be falsely serialized
+  const artSpec = validateAndNormalizePlan({
+    summary: 'parallel art bible + scaffold',
+    execution_mode: 'swarm_parallel',
+    risk_level: 'low',
+    needs_worktree: true,
+    interface_contracts: [],
+    tasks: [
+      { id: 'T1', title: '3D 美术规范', wave: 1, depends_on: [], role: 'art-director', strategy: 'implement', owned_files: ['docs/ART_BIBLE.md'], read_only_files: [], instructions: '定义色彩与造型规范', verify_cmd: '' },
+      { id: 'T2', title: '引擎基础骨架', wave: 1, depends_on: [], role: 'engine-dev', strategy: 'implement', owned_files: ['src/engine.ts'], read_only_files: [], instructions: '搭骨架', verify_cmd: '' },
+    ],
+    global_verify_cmds: [],
+    acceptance_criteria: [],
+    risks: [],
+  });
+  assert.equal(artSpec.plan.tasks.find((t) => t.id === 'T1').wave, artSpec.plan.tasks.find((t) => t.id === 'T2').wave);
+  assert.equal(artSpec.planAlerts.some((a) => a.code === 'BLIND_PARALLEL_DOC_SERIALIZED'), false);
+});
+
+test('v0.9.3 validateAndNormalizeCheckpointReview normalizes dual-table visual_checks, upgrades absolute UX FAIL CONTINUE -> STEER, and renders dual Markdown tables', () => {
+  const res = validateAndNormalizeCheckpointReview({
+    verdict: 'CONTINUE',
+    confidence: 88,
+    diagnosis: '相对基线无退化，但角色眼部存在双层幽灵穿模',
+    findings: [{ severity: 'major', category: 'visual', target: 'PetModel.tsx', detail: '角色模型出现四眼幽灵网格' }],
+    visual_checks: {
+      baseline_regression: [
+        { item: '主界面构图对比', status: 'PASS', evidence: '较基线无新增遮挡或过曝' },
+      ],
+      absolute_ux_baseline: [
+        { item: '穿模与重影', status: 'FAIL', evidence: '角色模型出现四眼重叠且胸口穿模' },
+        { item: '底座与地面杂物', status: 'WARN', evidence: '活动区边缘可见未清理草尖' },
+      ],
+    },
+    steer_prompt: '',
+    suggested_amendment: { reason: '', drop_task_ids: [], acceptance_criteria: [], milestone_stop_after_wave: 0, notes: '' },
+  });
+
+  assert.equal(res.verdict, 'STEER');
+  assert.equal(res.visual_checks.baseline_regression.length, 1);
+  assert.equal(res.visual_checks.absolute_ux_baseline.length, 2);
+  assert.ok(res.consistency_warnings.some((w) => /视觉双表存在 FAIL/.test(w)));
+  assert.match(res.steer_prompt, /穿模与重影/);
+
+  const md = renderCheckpointReviewMarkdown(
+    { runId: 'ap-v093-vis', auditModel: 'gemini-4-neon-xhigh' },
+    2,
+    res,
+    { trigger: 'milestone_artifacts', autoTriggered: true },
+  );
+  assert.match(md, /宿主首波自动触发/);
+  assert.match(md, /表 A · 相对基线不退化/);
+  assert.match(md, /表 B · 绝对体验底线/);
+  assert.match(md, /角色模型出现四眼重叠/);
+});

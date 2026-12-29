@@ -6,12 +6,16 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   inspectRepo,
+  inspectGitHeadRefs,
   prepareTaskWorktree,
+  sanitizeWorktreeSegment,
   collectWorktreeDiff,
   captureGitWorktreeTreeSha,
   collectGitTreeDeltaDiff,
+  collectWaveDeltaUnion,
   initSubprojectGit,
   commitWaveCheckpoint,
+  classifyCheckpointCommitCandidate,
   SENSITIVE_NAME_RE,
 } from '../lib/git-worktree.mjs';
 
@@ -412,6 +416,211 @@ test('initSubprojectGit and commitWaveCheckpoint work with zero global git confi
     else process.env.GIT_CONFIG_GLOBAL = prevGlobal;
     if (prevNoSystem === undefined) delete process.env.GIT_CONFIG_NOSYSTEM;
     else process.env.GIT_CONFIG_NOSYSTEM = prevNoSystem;
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+});
+
+test('v0.9.3 commitWaveCheckpoint excludes reviews/, temp logs, and unowned binaries while permitting owned non-ephemeral assets', () => {
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-cp-filter-'));
+  try {
+    const repo = path.join(tmpBase, 'repo');
+    fs.mkdirSync(repo, { recursive: true });
+    git(['init', '-b', 'main'], repo);
+    git(['config', 'user.email', 'test@example.com'], repo);
+    git(['config', 'user.name', 'Test'], repo);
+    fs.writeFileSync(path.join(repo, 'README.md'), '# init\n');
+    git(['add', 'README.md'], repo);
+    git(['commit', '-m', 'init'], repo);
+
+    // Create legitimate source, owned icon asset, ephemeral review PNGs/logs, and unowned PNG/log
+    fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
+    fs.mkdirSync(path.join(repo, 'web/public/icons'), { recursive: true });
+    fs.mkdirSync(path.join(repo, 'reviews/dsh-wave1/screenshots'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'src/core.js'), 'export const v = 1;\n');
+    fs.writeFileSync(path.join(repo, 'web/public/icons/badge.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]));
+    fs.writeFileSync(path.join(repo, 'reviews/dsh-wave1/screenshots/01-title.png'), Buffer.alloc(1024, 0));
+    fs.writeFileSync(path.join(repo, 'reviews/dsh-wave1/gate1.out'), 'PASS\n');
+    fs.writeFileSync(path.join(repo, 'reviews/dsh-wave1/.started'), '1\n');
+    fs.writeFileSync(path.join(repo, 'reviews/dsh-wave1/report.json'), '{"ok":true}\n');
+    fs.writeFileSync(path.join(repo, 'debug-shot.png'), Buffer.alloc(512, 0));
+    fs.writeFileSync(path.join(repo, 'verify.log'), 'log line\n');
+
+    // Even pre-staged reviews/ PNG must be unstaged and skipped
+    git(['add', '-f', 'reviews/dsh-wave1/screenshots/01-title.png'], repo);
+
+    const cp1 = commitWaveCheckpoint({
+      repoRoot: repo,
+      wave: 1,
+      summary: 'wave 1 clean commit',
+      runId: 'ap-v093',
+      ownedFiles: ['src/core.js', 'web/public/icons/badge.png', 'reviews/dsh-wave1'],
+    });
+    assert.equal(cp1.committed, true);
+    assert.equal(cp1.filesCommitted, 2);
+    assert.ok(cp1.skippedArtifactFiles.includes('reviews/dsh-wave1/screenshots/01-title.png'));
+    assert.ok(cp1.skippedArtifactFiles.includes('reviews/dsh-wave1/gate1.out'));
+    assert.ok(cp1.skippedArtifactFiles.includes('reviews/dsh-wave1/report.json'));
+    assert.ok(cp1.skippedArtifactFiles.includes('debug-shot.png'));
+    assert.ok(cp1.skippedArtifactFiles.includes('verify.log'));
+
+    const tracked = git(['ls-files'], repo).split(/\r?\n/).filter(Boolean);
+    assert.ok(tracked.includes('src/core.js'));
+    assert.ok(tracked.includes('web/public/icons/badge.png'));
+    assert.equal(tracked.some((f) => f.startsWith('reviews/')), false);
+    assert.equal(tracked.includes('debug-shot.png'), false);
+    assert.equal(tracked.includes('verify.log'), false);
+
+    // Calling again with only skipped artifacts remaining returns only_skipped_artifacts
+    const cp2 = commitWaveCheckpoint({
+      repoRoot: repo,
+      wave: 2,
+      summary: 'only artifacts',
+      runId: 'ap-v093',
+      ownedFiles: ['reviews/dsh-wave1'],
+      prevCommitSha: cp1.commitSha,
+    });
+    assert.equal(cp2.committed, false);
+    assert.equal(cp2.reason, 'only_skipped_artifacts');
+
+    // classifyCheckpointCommitCandidate sanity check
+    assert.equal(classifyCheckpointCommitCandidate('.env', { root: repo }).category, 'sensitive');
+    assert.equal(classifyCheckpointCommitCandidate('reviews/a/b.png', { root: repo, ownedFiles: ['reviews/a'] }).category, 'artifact');
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+});
+
+test('v0.9.3 collectWaveDeltaUnion catches D0 early manual commits without re-reporting untouched skipped artifacts', () => {
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-wave-union-'));
+  try {
+    const repo = path.join(tmpBase, 'repo');
+    fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
+    git(['init', '-b', 'main'], repo);
+    git(['config', 'user.email', 'test@example.com'], repo);
+    git(['config', 'user.name', 'Test'], repo);
+    fs.writeFileSync(path.join(repo, 'src/base.js'), 'export const b = 0;\n');
+    git(['add', 'src/base.js'], repo);
+    git(['commit', '-m', 'init'], repo);
+    const baseHead = git(['rev-parse', 'HEAD'], repo);
+    const baseTree = captureGitWorktreeTreeSha(repo).treeSha;
+
+    // Wave 1 creates owned src/w1.js + untracked skipped reviews/w1/shot.png
+    fs.mkdirSync(path.join(repo, 'reviews/w1'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'src/w1.js'), 'export const w1 = 1;\n');
+    fs.writeFileSync(path.join(repo, 'reviews/w1/shot.png'), 'FAKEPNG');
+    const w1Delta = collectWaveDeltaUnion(repo, {
+      prevTreeSha: baseTree,
+      prevCommitSha: baseHead,
+      baseCommit: baseHead,
+      ownedFiles: ['src/w1.js'],
+    });
+    assert.ok(w1Delta.diffInfo.changedFiles.includes('src/w1.js'));
+    assert.ok(w1Delta.diffInfo.changedFiles.includes('reviews/w1/shot.png'));
+    const w1Commit = commitWaveCheckpoint({
+      repoRoot: repo,
+      wave: 1,
+      ownedFiles: ['src/w1.js'],
+      prevCommitSha: baseHead,
+    });
+    assert.equal(w1Commit.committed, true);
+    const w1Tree = w1Delta.curTree.treeSha;
+
+    // Wave 2: D0 manually commits src/w2.js AND out-of-bounds src/rogue.js BEFORE calling agy_wave_checkpoint
+    fs.writeFileSync(path.join(repo, 'src/w2.js'), 'export const w2 = 2;\n');
+    fs.writeFileSync(path.join(repo, 'src/rogue.js'), 'export const rogue = true;\n');
+    git(['add', 'src/w2.js', 'src/rogue.js'], repo);
+    git(['commit', '-m', 'manual D0 commit'], repo);
+
+    const w2Delta = collectWaveDeltaUnion(repo, {
+      prevTreeSha: w1Tree,
+      prevCommitSha: w1Commit.commitSha,
+      baseCommit: baseHead,
+      ownedFiles: ['src/w2.js'],
+    });
+    assert.equal(w2Delta.headAdvanced, true);
+    assert.ok(w2Delta.committedChangedFiles.includes('src/w2.js'));
+    assert.ok(w2Delta.committedChangedFiles.includes('src/rogue.js'));
+    assert.ok(w2Delta.diffInfo.changedFiles.includes('src/rogue.js'));
+    // Untouched reviews/w1/shot.png from wave 1 must NOT be falsely re-reported in wave 2
+    assert.equal(w2Delta.diffInfo.changedFiles.includes('reviews/w1/shot.png'), false);
+
+    // commitWaveCheckpoint recognizes HEAD already advanced
+    const w2Commit = commitWaveCheckpoint({
+      repoRoot: repo,
+      wave: 2,
+      ownedFiles: ['src/w2.js'],
+      prevCommitSha: w1Commit.commitSha,
+    });
+    assert.equal(w2Commit.committed, false);
+    assert.equal(w2Commit.reason, 'already_committed_by_head');
+    assert.equal(w2Commit.headAdvanced, true);
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+});
+
+test('v0.9.3 sanitizeWorktreeSegment strips leading hyphens from Chinese repo names & inspectGitHeadRefs reads live HEAD^{tree}', () => {
+  assert.equal(sanitizeWorktreeSegment('示例项目App'), 'App');
+  assert.equal(sanitizeWorktreeSegment('示例项目'), 'repo');
+  assert.equal(sanitizeWorktreeSegment('...--weird..name---'), 'weird-name');
+  assert.equal(sanitizeWorktreeSegment('local-plugins'), 'local-plugins');
+
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-cn-slug-'));
+  try {
+    const cnRepo = path.join(tmpBase, '示例项目App');
+    const pureCnRepo = path.join(tmpBase, '示例项目');
+    const wtBase = path.join(tmpBase, 'worktrees');
+    for (const dir of [cnRepo, pureCnRepo]) {
+      fs.mkdirSync(dir, { recursive: true });
+      git(['init', '-b', 'main'], dir);
+      git(['config', 'user.email', 'test@example.com'], dir);
+      git(['config', 'user.name', 'Test'], dir);
+      fs.writeFileSync(path.join(dir, 'index.js'), 'export const x = 1;\n');
+      git(['add', 'index.js'], dir);
+      git(['commit', '-m', 'init'], dir);
+    }
+
+    const wt1 = prepareTaskWorktree({
+      cwd: cnRepo,
+      runId: 'ap-20261228-f8c97c',
+      taskTitle: 'Rig 动效升级',
+      needsWorktree: true,
+      worktreesBaseDir: wtBase,
+    });
+    assert.equal(wt1.created, true);
+    const base1 = path.basename(wt1.worktreePath);
+    assert.equal(base1.startsWith('-'), false, `worktree dir must not start with hyphen: ${base1}`);
+    assert.equal(base1, 'App-rig-f8c97c');
+
+    const wt2 = prepareTaskWorktree({
+      cwd: pureCnRepo,
+      runId: 'ap-20261228-abc123',
+      taskTitle: '纯中文标题',
+      needsWorktree: true,
+      worktreesBaseDir: wtBase,
+    });
+    assert.equal(wt2.created, true);
+    const base2 = path.basename(wt2.worktreePath);
+    assert.equal(base2.startsWith('-'), false, `pure Chinese repo worktree dir must not start with hyphen: ${base2}`);
+    assert.equal(base2, 'repo-task-abc123');
+
+    // inspectGitHeadRefs tracks live HEAD and HEAD^{tree}
+    const refs1 = inspectGitHeadRefs(wt1.workDir);
+    assert.equal(refs1.isGit, true);
+    assert.equal(refs1.headCommitSha, git(['rev-parse', 'HEAD'], wt1.workDir));
+    assert.equal(refs1.headTreeSha, git(['rev-parse', 'HEAD^{tree}'], wt1.workDir));
+    assert.equal(refs1.isDirty, false);
+
+    fs.writeFileSync(path.join(wt1.workDir, 'index.js'), 'export const x = 2;\n');
+    const refsDirty = inspectGitHeadRefs(wt1.workDir);
+    assert.equal(refsDirty.isDirty, true);
+    git(['add', 'index.js'], wt1.workDir);
+    git(['commit', '-m', 'rework commit'], wt1.workDir);
+    const refs2 = inspectGitHeadRefs(wt1.workDir);
+    assert.equal(refs2.isDirty, false);
+    assert.notEqual(refs2.headCommitSha, refs1.headCommitSha);
+    assert.equal(refs2.headTreeSha, git(['rev-parse', 'HEAD^{tree}'], wt1.workDir));
+  } finally {
     fs.rmSync(tmpBase, { recursive: true, force: true });
   }
 });

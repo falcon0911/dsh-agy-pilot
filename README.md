@@ -216,6 +216,7 @@ pnpm install --ignore-scripts
     maxReviewRounds: 2               # 审计总轮数上限（含初审，1-5）
     checkpointReviewModel: ""        # 中段体检模型（留空沿用审计/规划模型）
     maxCheckpointReviews: 3          # 单次任务最大 AGY 中段体检次数（1-6）
+    autoVisualCheckpointReview: true # 首个产出截图工件的波次宿主默认强制触发 1 次双表视觉体检
     leadWriteGuard: block            # D0 主控写源码护栏：block（硬拦截）| warn（仅提醒）| off
     leadReadStreakThreshold: 3       # D0 主控连续直读源码早刹阈值（2-10，健康轮次 0 消耗）
     timeoutMs: 900000                # 单次 AGY 调用超时（毫秒，默认 15 分钟）
@@ -239,6 +240,13 @@ pnpm install --ignore-scripts
 - **D0 主控写前硬拦（`ctx.tools.guard`）**：在 `swarm_parallel` 执行阶段，通过 DSH 原生 `ctx.tools.guard`（同时覆盖直调与 PTC `run_code` 子调用）硬拦截 D0 主控使用 `write` / `edit` / `apply_patch` / `str_replace_editor` 改写业务源码或子任务 `owned_files`，以及通过 `bash` 重定向/内联脚本写源码；**完全不误伤 D1/D2 子代理（`delegationDepth >= 1`）、`serial_steps`、文档简报（`docs/`、`*.md`）与 `git commit`/测试验证**。可按 `leadWriteGuard: block | warn | off` 配置。
 - **健康轮次 0 消耗连读源码早刹（`tools/post-execute`）**：平时不追加任何 token；仅当 D0 主控在 `swarm_parallel` 下连续直读源码达到 `leadReadStreakThreshold`（默认 3 份）时，在 turn 末尾通过 `additionalContexts` 注入一条简短早刹提醒，并在派发 `subagent` / 波次检查点后自动清零。
 - **规划层消胶水（`buildPlanPrompt`）**：禁止波次间遗留“无主胶水层/共享底座活”，强制将资产拉取、公共加载器、SW 缓存等拆为独立具名 `T0`/`T_prep` 任务并明确 `owned_files`，避免 D0 主控空闲顺手下场写码。
+
+### v0.9.3 实证缺陷闭环：波次检查点净化、实时 HEAD 接力、首波双表视觉体检与规划防盲并行
+- **[P0] `agy_wave_checkpoint` 工件净化与 `prev..HEAD` 并集越界核验**：`commitWaveCheckpoint` 严禁扫入 `reviews/`、`test-results/`、`playwright-report/`、临时日志（`*.log`/`*.out`/`.started`）以及未在 `owned_files` 中的二进制/媒体文件（PNG/JPG/MP4 等），并自动卸载误暂存工件；`collectWaveDeltaUnion` 取 `prevCheckpoint..HEAD` 已提交差异与工作区树增量并集，彻底堵死 D0 提前手工 `git commit` 绕过 `owned_files` 边界核验的漏洞。
+- **[P1] `handoffSummary` 实时同步 `HEAD` 与 `HEAD^{tree}`**：`agy_audit` 终审完成及 `continue_from_run_id` 跨会话接力时，通过 `inspectGitHeadRefs` 实时读取 worktree 最新 `git rev-parse HEAD` 与 `HEAD^{tree}`，确保返工与归档提交不再丢失。
+- **[P1] 宿主强制首波视觉中段体检 + 视觉双表模板**：`autoVisualCheckpointReview: true` 默认对首个产出截图/裁剪图工件的波次由宿主层自动触发 1 次 `ai_review`（`discoverWaveVisualArtifacts` 自动排除静态图标/贴图并优先抽检高清裁剪图 + 均匀分布全屏图）；审图模板与 `CHECKPOINT_REVIEW_SCHEMA` 升级为「表 A：相对基线不退化 + 表 B：绝对体验底线（穿模/重影、空间净空与对齐、底座杂物、光影可读性）」双表，任何表 B `FAIL` 自动将 `CONTINUE` 升级为 `STEER`。
+- **[P2] 规划层禁止「实现与用法文档同波盲并行」**：在 `buildPlanPrompt` 与 `validateAndNormalizePlan` 双层约束；若检测到用法/CLI/交接文档任务与代码实现任务同波盲并行，自动补充 `depends_on` 串行化并输出 `BLIND_PARALLEL_DOC_SERIALIZED` 预警。
+- **[P2] 中文目录 Worktree Slug 清洗与规划期去重读文件**：`sanitizeWorktreeSegment` 剥离前导/尾随连字符与点号（`示例项目App` → `App-...`，纯中文目录回落 `repo-...`，杜绝 `-App-...` 被误判为 CLI flag）；`buildPlanPrompt` 加入规划期批读/禁重复读约束与 `boostMode` 架构级探索预算，`runAgyStructured` 去除重复进度刷屏并输出 `readTelemetry`，`buildRepoMap` 自动透出子目录 `package.json`（如 `web/package.json`）。
 
 ---
 

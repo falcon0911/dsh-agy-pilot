@@ -77,6 +77,10 @@ export const Config = z.object({
     zh: '单次任务允许的最大 AGY 中段体检次数（1-6，默认 3）',
     en: 'Maximum AGY mid-flight checkpoint reviews per run (1-6, default 3)',
   }),
+  autoVisualCheckpointReview: z.boolean().default(DEFAULT_CONFIG.autoVisualCheckpointReview).volatile().description({
+    zh: '对首个产出截图/视觉工件的波次由宿主层默认强制触发 1 次 AGY 双表视觉中段体检（默认开启）',
+    en: 'Automatically trigger one host-enforced dual-table AGY visual checkpoint review on the first wave producing screenshot artifacts (default true)',
+  }),
   leadWriteGuard: z.union(['block', 'warn', 'off']).default(DEFAULT_CONFIG.leadWriteGuard).volatile().description({
     zh: 'swarm_parallel 模式下 D0 主控写源码护栏：block（硬拦截源码写/补丁，只放行文档与验证，默认）/ warn（仅末尾提醒）/ off（关闭）',
     en: 'D0 Lead source-write guard during swarm_parallel: block (hard-deny source edits, default), warn (post-execute nudge), or off',

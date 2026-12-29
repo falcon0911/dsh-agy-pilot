@@ -71,3 +71,20 @@ test('buildRepoMap extracts tree, package manifest, README headings, git log, an
     fs.rmSync(tmpBase, { recursive: true, force: true });
   }
 });
+
+test('v0.9.3 buildRepoMap surfaces immediate child package.json when root has none', () => {
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-repomap-subpkg-'));
+  try {
+    const repo = path.join(tmpBase, 'app-root');
+    fs.mkdirSync(path.join(repo, 'web'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repo, 'web', 'package.json'),
+      JSON.stringify({ name: 'demo-app-web', version: '2.0.0', scripts: { build: 'vite build', test: 'node --test' } }),
+    );
+    const res = buildRepoMap(repo);
+    assert.equal(res.ok, true);
+    assert.match(res.text, /web\/package\.json: name=demo-app-web \| version=2\.0\.0/);
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+});
